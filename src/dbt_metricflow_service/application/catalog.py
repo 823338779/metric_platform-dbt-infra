@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from typing import Final
 from uuid import UUID
@@ -19,6 +18,7 @@ from dbt_metricflow_service.storage.builds import BuildStore
 from dbt_metricflow_service.storage.paging import page, write_cursor
 from dbt_metricflow_service.storage.records import StoredBuild
 
+from .catalog_index import CatalogIndexCache
 from .errors import ServiceError
 from .results import check_result_size
 
@@ -38,6 +38,7 @@ class CatalogService:
         self.artifacts = artifacts
         self.execute_lineage = execute_lineage
         self.max_result_bytes = max_result_bytes
+        self._indexes = CatalogIndexCache()
 
     def lineage(self, build_id: UUID | str, selector: str) -> list[JsonObject]:
         build, manifest = self.read(build_id)
@@ -46,19 +47,27 @@ class CatalogService:
         return result
 
     def read(self, build_id: UUID | str) -> tuple[StoredBuild, bytes]:
+        build = self._build(build_id)
+        return build, self.read_build(build)
+
+    def _build(self, build_id: UUID | str) -> StoredBuild:
         build = self.builds.get(str(build_id))
         if not build:
             raise ServiceError(strings.BUILD_NOT_FOUND, strings.BUILD_NOT_FOUND_MESSAGE, 404)
-        return build, self.read_build(build)
+        return build
 
-    def read_build(self, build: StoredBuild) -> bytes:
-        """存储层负责解压和摘要校验，JSON 字段与封存内容保持一致。"""
+    @staticmethod
+    def _output(build: StoredBuild) -> str:
         if build.build_status != strings.SUCCEEDED:
             raise ServiceError(strings.CATALOG_NOT_READY, INCOMPLETE_CATALOG_MESSAGE, 409)
         if not build.output_set_id:
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, RETIRED_OUTPUT_MESSAGE, 410, build_id=build.build_id)
+        return build.output_set_id
+
+    def read_build(self, build: StoredBuild) -> bytes:
+        """存储层负责解压和摘要校验，JSON 字段与封存内容保持一致。"""
         try:
-            manifest = ManifestCapture.read(self.artifacts, build.output_set_id)
+            manifest = ManifestCapture.read(self.artifacts, self._output(build))
         except (ValueError, KeyError) as error:
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, UNREADABLE_CATALOG_MESSAGE, 503) from error
         return manifest
@@ -74,33 +83,20 @@ class CatalogService:
             raise ServiceError(strings.INVALID_REQUEST, "provide a keyword or an exact resource ID")
         if resource_type is not None and resource_type not in BUSINESS_RESOURCE_TYPES:
             raise ServiceError(strings.INVALID_REQUEST, "unsupported resource type")
-        _, content = self.read(build_id)
-        matches = []
-        metric_names: list[str] = []
+        # 热缓存也必须读取当前构建状态，回收后的构建不能通过旧缓存访问。
+        build = self._build(build_id)
+        output = self._output(build)
         try:
-            manifest = json.loads(content)
-            for section in ("nodes", "sources", "metrics", "semantic_models", "saved_queries", "exposures"):
-                for uid, node in manifest.get(section, {}).items():
-                    kind = node["resource_type"]
-                    if kind not in BUSINESS_RESOURCE_TYPES or (resource_type and kind != resource_type):
-                        continue
-                    name = node["name"]
-                    if resource_id is not None and kind == "metric":
-                        metric_names.append(name)
-                    if resource_id is not None and uid != resource_id:
-                        continue
-                    label, description = node.get("label"), node.get("description") or ""
-                    if term and not any(term in field.casefold() for field in (uid, name, label or "", description)):
-                        continue
-                    matches.append(ResourceSummary(resource_id=uid, name=name, resource_type=kind,
-                                                   label=label, description=description))
+            index = self._indexes.get((str(build_id), output), lambda: self.read_build(build))
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, UNREADABLE_CATALOG_MESSAGE, 503) from error
         if resource_id is not None:
-            if not matches:
+            exact = index.find(resource_id, resource_type)
+            if exact is None:
                 raise ServiceError(strings.RESOURCE_NOT_FOUND, RESOURCE_BUILD_CONFLICT_MESSAGE, 404)
-            if matches[0].resource_type == "metric":
-                matches[0].query_name_unique = metric_names.count(matches[0].name) == 1
+            matches = [exact]
+        else:
+            matches = index.match(term, resource_type)
         scope = [str(build_id), term, resource_type, resource_id]
         try:
             selected, following = page(matches, scope=scope, cursor=cursor, limit=limit,

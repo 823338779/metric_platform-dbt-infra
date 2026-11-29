@@ -1,5 +1,6 @@
 """环境内跨仓库、分支的部署切换与存量产物清理。"""
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -41,6 +42,15 @@ def test_environment_retention(database, settings, build_request, tmp_path, exis
     project.mkdir()
     (project / "dbt_project.yml").write_text("name: test\nversion: '1'\n", encoding="utf-8")
 
+    def manifest(branch):
+        return json.dumps({"metrics": {
+            f"metric.test.{branch}": {"name": branch, "resource_type": "metric"}
+        }}).encode()
+
+    def search(build, branch):
+        result = catalogs.search(build.build_id, branch, None, "metric", None, 10)
+        return [item.name for item in result.items]
+
     # 通过正式受理入口建立真实任务和部署意图，固定封存快照以隔离外部 Git 和引擎。
     def stage(branch, *, other_environment=False, shared_source=None):
         execution = build_request.execution
@@ -55,7 +65,7 @@ def test_environment_retention(database, settings, build_request, tmp_path, exis
         ExecutionLogStore(database).append(job, "BUILD", "dbt", [EngineLog(datetime.now(UTC), "info", branch)])
         source = shared_source or artifacts.capture(job.project_id, project)
         output = artifacts.capture(job.project_id, project, kind="EXECUTION", metadata=ArtifactMetadata(
-            source_set_id=source), memory_files={"target/manifest.json": b'{}'})
+            source_set_id=source), memory_files={"target/manifest.json": manifest(branch)})
         with database.fact_session() as session:
             session.get(RuntimeAttempt, job.attempt_id).state = "SUCCEEDED"
             row = session.get(Build, job.build_id)
@@ -79,7 +89,8 @@ def test_environment_retention(database, settings, build_request, tmp_path, exis
     assert missing.active_build_id == old_build.build_id
     other, other_build, _, _ = stage("other", other_environment=True)
     settle(other)
-    assert catalogs.read(old_build.build_id)[1] == b'{}'
+    assert catalogs.read(old_build.build_id)[1] == manifest("old")
+    assert search(old_build, "old") == ["old"]
     failed, _, _, _ = stage("failed")
     deployments.settle(failed, 1, "FAILED", "test")
     assert deployments.current(old).active_build_id == old_build.build_id
@@ -114,7 +125,7 @@ def test_environment_retention(database, settings, build_request, tmp_path, exis
             with pytest.raises(RuntimeError, match="gc unavailable"):
                 settle(new)
         assert deployments.current(old).active_build_id == old_build.build_id
-        assert catalogs.read(old_build.build_id)[1] == b'{}'
+        assert catalogs.read(old_build.build_id)[1] == manifest("old")
         settle(new)
         assert deployments.current(old).active_build_id is None
         assert store.get(old_build.build_id).output_set_id is None
@@ -126,8 +137,11 @@ def test_environment_retention(database, settings, build_request, tmp_path, exis
     assert deployments.current(new).active_build_id == current_build.build_id
     assert deployments.current(other).active_build_id == other_build.build_id
     assert deployments.attempt(pending, 1).deployment_status == "WAITING_FOR_BUILD"
-    assert catalogs.read(pending_build.build_id)[1] == b'{}'
-    assert catalogs.read(other_build.build_id)[1] == catalogs.read(current_build.build_id)[1] == b'{}'
+    assert catalogs.read(pending_build.build_id)[1] == manifest("pending")
+    assert catalogs.read(other_build.build_id)[1] == manifest("other")
+    assert catalogs.read(current_build.build_id)[1] == manifest("new")
+    assert search(other_build, "other") == ["other"]
+    assert search(current_build, "new") == ["new"]
     history = builds.get(old_build.build_id)
     assert history.build_status == "SUCCEEDED" and history.initial_deployment.deployment_status == "DEPLOYED"
     assert not history.catalog_available
@@ -143,6 +157,7 @@ def test_environment_retention(database, settings, build_request, tmp_path, exis
     retired = builds.load(old_build.build_id)
     for read in (
         lambda: catalogs.read(old_build.build_id),
+        lambda: search(old_build, "old"),
         lambda: executor.available_dimensions(retired, ("revenue",)),
         lambda: executor.execute_query(retired, PreviewRequest(mode="PREVIEW", selector="orders")),
     ):
