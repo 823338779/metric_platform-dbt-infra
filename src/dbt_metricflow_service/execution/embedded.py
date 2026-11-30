@@ -14,6 +14,7 @@ from typing import TypeVar, cast
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.platform.execution_profile import PROFILE_SECRETS
+from dbt_metricflow_service.settings import DBT_SERVICE_TOKEN
 
 from .logs import EngineLog
 from .output import REDACTION_MARKER, SECRET_ENVIRONMENT_PREFIX, _RedactingTailBuffer
@@ -163,6 +164,8 @@ def engine_environment(
 
     try:
         # 使用显式工程路径，不修改进程 cwd；只覆盖引擎所需环境项。
+        # 服务间凭据只供 HTTP 入口校验，不向工程模板和执行子进程暴露。
+        os.environ.pop(DBT_SERVICE_TOKEN, None)
         for name in ENGINE_ENVIRONMENT_KEYS:
             if name in environment:
                 os.environ[name] = environment[name]

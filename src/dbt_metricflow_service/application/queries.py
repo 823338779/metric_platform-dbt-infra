@@ -9,6 +9,7 @@ from ..engines.models import DataQueryResult, DimensionQueryResult
 from ..models.queries import (
     AvailableDimensionsRequest,
     AvailableDimensionsView,
+    DatasetPolicyContext,
     ExplainResult,
     MetricQueryResult,
     PreviewRequest,
@@ -27,7 +28,7 @@ from .results import check_result_size
 class QueryService:
     def __init__(
         self, builds: BuildService,
-        execute: Callable[[StoredBuild, QueryRequest], DataQueryResult],
+        execute: Callable[[StoredBuild, QueryRequest, DatasetPolicyContext | None], DataQueryResult],
         discover_dimensions: Callable[[StoredBuild, tuple[str, ...]], DimensionQueryResult],
         max_result_bytes: int,
     ) -> None:
@@ -48,12 +49,16 @@ class QueryService:
         check_result_size(result, self.max_result_bytes, build.build_id)
         return result
 
-    def submit(self, build_id: UUID | str, request: QueryRequest) -> QueryResult:
+    def submit(self, build_id: UUID | str, request: QueryRequest,
+               policy: DatasetPolicyContext | None = None) -> QueryResult:
+        # 在所有应用入口绑定策略，防止内部调用误走无策略指标路径。
+        if request.mode == QueryMode.QUERY and (policy is None or str(policy.build_id) != str(build_id)):
+            raise ServiceError(strings.INVALID_REQUEST, "metric query requires build-bound policy", 422)
         build = self.builds.load(build_id)
         timezone = build.config_snapshot.business_timezone
         if not isinstance(request, PreviewRequest):
             request = normalize_query(request, timezone)
-        payload = self.execute(build, request)
+        payload = self.execute(build, request, policy)
         result: QueryResult
         if isinstance(request, PreviewRequest):
             result = PreviewResult(build_id=build.build_id, commit_sha=build.commit_sha,

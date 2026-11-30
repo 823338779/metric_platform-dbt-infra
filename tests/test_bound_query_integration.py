@@ -18,7 +18,7 @@ from dbt_metricflow_service.engines.metricflow import MetricFlowClient
 from dbt_metricflow_service.engines.planning import PlanningSqlClient
 from dbt_metricflow_service.engines.results import serialize_rows
 from dbt_metricflow_service.execution.query import QueryExecutor
-from dbt_metricflow_service.models.queries import MetricQueryRequest, QueryMode
+from dbt_metricflow_service.models.queries import DatasetPolicyContext, MetricQueryRequest, QueryMode
 from dbt_metricflow_service.platform.manifest_capture import ManifestCapture
 
 BUILD = "00000000-0000-0000-0000-000000000001"
@@ -348,7 +348,8 @@ def test_executor_uses_single_metric_options_and_shared_time_filter(warehouse, s
         yield content, project, project
 
     monkeypatch.setattr(executor, "_engine_context", context)
-    result = executor.execute_query(SimpleNamespace(build_id=BUILD), MetricQueryRequest.model_validate(body))
+    policy = DatasetPolicyContext(build_id=BUILD, row_rules=[], column_rules=[])
+    result = executor.execute_query(SimpleNamespace(build_id=BUILD), MetricQueryRequest.model_validate(body), policy)
     rows = rows_by_country(result)
     assert set(rows) == {"CN", "US", "JP"}
     assert rows["CN"]["revenue"] == 30

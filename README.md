@@ -172,13 +172,13 @@ uv run --frozen dbt-service-admin build --file build-request.json
 | `GET /builds/{buildId}/resources/{resourceId}` | 一次返回原生节点 resource 与源码文件 source，不提供 view 入参或独立 /source 路由 |
 | `GET /builds/{buildId}/lineage?selector=...` | 用 dbt 原生 selector 查询血缘，返回 `dbt ls --output json` 的节点数组 |
 | `POST /query/available-dimensions?build_id={build_id}` | build_id 为独立 URL 参数，请求体指定 metrics，200 同步返回可用的 dimensions 列表，包含时间粒度和允许的过滤操作 |
-| `POST /query?build_id={build_id}` | build_id 为独立 URL 参数，同步执行 QUERY、EXPLAIN、PREVIEW、DIMENSION_VALUES，直接返回本次结果，上限由 MAX_RESULT_BYTES 控制，默认 8 MiB |
+| `POST /query?build_id={build_id}` | 指标 QUERY 使用平台 Bearer 凭据（环境变量 `DBT_SERVICE_TOKEN`），请求体为 `{query,policy:{buildId,rowRules,columnRules}}`。无规则时显式发送两个空数组。EXPLAIN、PREVIEW、DIMENSION_VALUES 的请求体直接携带 mode。结果大小由 MAX_RESULT_BYTES 控制，默认 8 MiB |
 
 目录、可用维度、查询始终使用选定 buildId；不重新解析当前部署。新构建不使旧构建目录和查询失效。QUERY/EXPLAIN 使用 metrics；分组/过滤/维度取值使用该构建及指标集合生成的 optionId。PREVIEW 使用 selector。请求体 `limit` 表示本次返回行数上限，默认 1000、最大 10000；查询请求不接受 `offset` 或 `idempotencyKey`。每次请求重新调用引擎，返回 QueryResult，不提供历史结果或分页读取。数值精度和 null 保留，时间按固定构建时区归一化。
 
 其他列表默认 50、最多 200，统一 `items/nextCursor`。错误统一为 `error`，包含 `code/message/retryable/phase/buildId`。完整协议以 `/openapi.json` 为准；健康及版本接口仍是 `/health/live`、`/health/ready`、`/versions`。
 
-只有构建及其自动部署流程使用异步状态。两个查询接口均通过必填的 URL 参数 `build_id` 指定构建，请求体不包含 buildId。可用维度接口请求体只接收 `metrics`，不需要幂等键或任务编号，响应列表字段为 `dimensions`。查询接口在原请求内完成并返回本次结果，相同请求也会重新执行。查询和可用维度不缓存，不写入任务、attempt 或结果表，响应不包含 `queryId`、执行状态和分页字段。原 builds 下的 query-options、available-dimensions、queries 路由及 GET results 路由已移除。失败直接返回结构化 HTTP 错误，不返回 QUEUED/RUNNING；可用维度和查询的状态轮询路由已移除。查询不产生任务记录，也不持有数据库清理锁。后台 worker 只执行构建，不自动重试查询。服务不按执行时长判定超时，等待引擎返回真实结果或错误。worker 心跳租约仍然生效。调用方可自行设置 HTTP 等待时长。
+只有构建及其自动部署流程使用异步状态。两个查询接口均通过必填的 URL 参数 `build_id` 指定构建。指标 QUERY 的内部权限上下文另携带相同的 `policy.buildId`，服务在加载构建前核对两者。可用维度接口请求体只接收 `metrics`，不需要幂等键或任务编号，响应列表字段为 `dimensions`。查询接口在原请求内完成并返回本次结果，相同请求也会重新执行。查询和可用维度不缓存，不写入任务、attempt 或结果表，响应不包含 `queryId`、执行状态和分页字段。原 builds 下的 query-options、available-dimensions、queries 路由及 GET results 路由已移除。失败直接返回结构化 HTTP 错误，不返回 QUEUED/RUNNING；可用维度和查询的状态轮询路由已移除。查询不产生任务记录，也不持有数据库清理锁。后台 worker 只执行构建，不自动重试查询。服务不按执行时长判定超时，等待引擎返回真实结果或错误。worker 心跳租约仍然生效。调用方可自行设置 HTTP 等待时长。
 
 ## 初始化与运维
 
@@ -227,7 +227,7 @@ PREVIEW 改用 `selector` 参数（例如 `"orders"`），交给 `dbt show` 原�
 
 ### 每个指标指定维度通路
 
-`QUERY` 和 `EXPLAIN` 的 `groupBy` 可以使用 `name + bindings`，将不同指标的维度通路对齐为一个输出列。例如销售额、订单数走买家国家，退款额走卖家国家：
+`QUERY` 和 `EXPLAIN` 的 `groupBy` 可以使用 `name + bindings`，将不同指标的维度通路对齐为一个输出列。下面是指标 QUERY 内层 `query` 对象，平台还需在外层传递该账号的 `policy`。销售额、订单数走买家国家，退款额走卖家国家。
 
 ```json
 {
@@ -268,7 +268,7 @@ MetricFlow 负责源维度解析、指标求值、Dataflow 与 SQL 对齐；派�
 设计契约见 [原生指标维度绑定设计](docs/superpowers/specs/2026-11-17-native-metric-dimension-bindings-design.md)。
 多维对齐、嵌套派生、空结果与共享筛选的输入和固定期望见 [可执行查询场景示例](docs/examples/native-metric-dimension-bindings.md)。
 
-历史查询只需要保存的 `manifest.json` 提供业务定义。`DbtClient` 和 `MetricFlowClient` 保留在服务内作为薄适配层：委托 dbt 原生 Manifest 加载及语义转换器、MetricFlow 原生上下文与查询引擎解释内容，不自行解析资源或推导依赖。维度发现与数据查询共享该 Client 的内存语义上下文，不生成或读取 `semantic_manifest.json`，也不重新 parse 业务 YAML。dbt `show` 显式注入从历史 artifact 恢复的 Manifest。工程配置、连接 profile、适配器及数据库仍是执行前提；不需要重新读取原来的业务 YAML/SQL 定义。
+历史查询使用固定构建的 `manifest.json` 解释业务定义。受管指标还需要同一构建封存的物理关系列清单，缺少证据时返回权限解析错误。`DbtClient` 和 `MetricFlowClient` 保留在服务内作为薄适配层：委托 dbt 原生 Manifest 加载及语义转换器、MetricFlow 原生上下文与查询引擎解释内容，不自行解析资源或推导依赖。维度发现与数据查询共享该 Client 的内存语义上下文，不生成或读取 `semantic_manifest.json`，也不重新 parse 业务 YAML。dbt `show` 显式注入从历史 artifact 恢复的 Manifest。工程配置、连接 profile、适配器及数据库仍是执行前提；不需要重新读取原来的业务 YAML/SQL 定义。
 
 对结果未知的执行，人工核实目标仓库停止后才释放保护：
 

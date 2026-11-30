@@ -12,6 +12,7 @@ from dbt_metricflow_service.engines.dbt import DbtClient
 from dbt_metricflow_service.models.execution import SNAPSHOT_TARGET
 from dbt_metricflow_service.models.native import NativeProject
 from dbt_metricflow_service.platform.manifest_capture import ManifestCapture
+from dbt_metricflow_service.platform.policy_catalog import capture_policy_catalog
 from dbt_metricflow_service.settings import Settings
 from dbt_metricflow_service.storage.artifacts import ArtifactStore
 from dbt_metricflow_service.storage.execution_logs import ExecutionLogStore
@@ -133,7 +134,7 @@ async def execute_build(
         ExecutionLogStore(executor.jobs.db).append, job, strings.BUILDING, strings.DBT_BUILD_COMMAND,
     ))
 
-    def build() -> None:
+    def build() -> bytes:
         with dbt_execution(job.project_id, environment, settings.max_output_bytes, writer.emit) as context:
             # 执行一次 dbt build，回调采集本次运行的事件；成功后捕获同一次调用生成的 Manifest。
             result = DbtClient().build(
@@ -144,9 +145,13 @@ async def execute_build(
             if result.manifest is None:
                 raise ValueError(MISSING_MANIFEST)
             capture(result.manifest)
+            # 在同一个构建执行槽内读取仓库字段，封存前不重新解析工程或切换连接目标。
+            return capture_policy_catalog(
+                capture.content, job.execution, settings.execution_credentials.get(job.execution.credential_ref),
+            )
 
     try:
-        await run_serialized(build, lambda: executor._authorize(job, strings.BUILDING, external=True))
+        policy_catalog = await run_serialized(build, lambda: executor._authorize(job, strings.BUILDING, external=True))
     finally:
         # 取消时串行执行器也会等待引擎退出，之后才关闭日志写入器。
         await run_in_thread(writer.close)
@@ -154,6 +159,6 @@ async def execute_build(
     # 将 Manifest 和工程产物持久化，交给 worker 在任务完成事务中校验并封存。
     output = await run_in_thread(
         capture.persist, executor.artifacts, job.project_id, project,
-        producer_attempt_id=job.attempt_id, metadata=executor._metadata(job),
+        producer_attempt_id=job.attempt_id, metadata=executor._metadata(job), policy_catalog=policy_catalog,
     )
     return ExecutionResult(output_set_id=output)

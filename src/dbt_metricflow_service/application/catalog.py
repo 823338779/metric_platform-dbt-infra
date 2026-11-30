@@ -13,6 +13,7 @@ from dbt_metricflow_service.engines.dbt import BUSINESS_RESOURCE_TYPES, DbtClien
 from dbt_metricflow_service.models.catalog import ResourceSourceView, ResourceSummary, ResourceView
 from dbt_metricflow_service.models.contracts import JsonObject, Page
 from dbt_metricflow_service.platform.manifest_capture import ManifestCapture
+from dbt_metricflow_service.platform.policy_catalog import read_policy_catalog
 from dbt_metricflow_service.storage.artifacts import ArtifactStore
 from dbt_metricflow_service.storage.builds import BuildStore
 from dbt_metricflow_service.storage.paging import page, write_cursor
@@ -134,4 +135,10 @@ class CatalogService:
             except (ValueError, KeyError) as error:
                 raise ServiceError(strings.SOURCE_UNAVAILABLE, UNAVAILABLE_SOURCE_MESSAGE, 503) from error
             source = ResourceSourceView(path=path, content=content)
-        return ResourceView(build_id=build_id, resource_id=resource_id, resource=resource, source=source)
+        # 物理字段权限只接受同一已封存集合的服务端清单，不使用节点声明的列定义。
+        try:
+            relation = read_policy_catalog(self.artifacts, self._output(build)).get(resource_id)
+        except (ValueError, KeyError) as error:
+            raise ServiceError(strings.ARTIFACT_UNAVAILABLE, UNREADABLE_CATALOG_MESSAGE, 503) from error
+        return ResourceView(build_id=build_id, resource_id=resource_id, resource=resource, source=source,
+                            policy_columns=relation["columns"] if relation else None)

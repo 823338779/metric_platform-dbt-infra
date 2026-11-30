@@ -15,12 +15,13 @@ from dbt_common.utils.encoding import JSONEncoder
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.models.native import NativeProject
+from dbt_metricflow_service.platform.policy_catalog import POLICY_FORMAT, POLICY_PATH
+from dbt_metricflow_service.storage.records import ArtifactMetadata
 
 if TYPE_CHECKING:
     from dbt.contracts.graph.manifest import Manifest
 
     from dbt_metricflow_service.storage.artifacts import ArtifactStore
-    from dbt_metricflow_service.storage.records import ArtifactMetadata
 
 MANIFEST_UNAVAILABLE: Final[str] = "dbt manifest is unavailable"
 MANIFEST_TOO_LARGE: Final[str] = "manifest exceeds artifact file size limit"
@@ -116,15 +117,21 @@ class ManifestCapture:
     def persist(
         self, artifacts: ArtifactStore, project_id: str, project: Path, *,
         producer_attempt_id: str | None = None, metadata: ArtifactMetadata | None = None,
+        policy_catalog: bytes | None = None,
     ) -> str:
         """将内存快照和工程作为同一产物集合保存，不读取磁盘 Manifest。"""
         content = self.content
         config = NativeProject.model_validate(yaml.safe_load((project / strings.DBT_PROJECT_FILE).read_bytes()))
         target = config.target_path or strings.TARGET_DIRECTORY
         path = f"{target}/{strings.MANIFEST_FILE}"
+        # 两份内存产物和格式标记在同一事务封存，仓库同名文件无法覆盖实际列目录。
+        memory_files = {path: content}
+        if policy_catalog is not None:
+            memory_files[POLICY_PATH] = policy_catalog
+            metadata = (metadata or ArtifactMetadata()).model_copy(update={"format_version": POLICY_FORMAT})
         return artifacts.capture(
             project_id, project, producer_attempt_id=producer_attempt_id, kind=strings.EXECUTION,
-            metadata=metadata, memory_files={path: content},
+            metadata=metadata, memory_files=memory_files,
         )
 
     @staticmethod

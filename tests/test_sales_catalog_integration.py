@@ -23,7 +23,7 @@ from dbt_metricflow_service.storage.records import ArtifactMetadata
 
 @pytest.mark.asyncio
 async def test_sales_on_oversized_catalog(database, settings, build_request, tmp_path, monkeypatch):
-    settings = replace(settings, max_result_bytes=4096, max_output_bytes=16000)
+    settings = replace(settings, max_result_bytes=4096, max_output_bytes=16000, service_token="fixture-token")
     artifacts, jobs, builds = ArtifactStore(database), JobStore(database), BuildStore(database)
     executor = QueryExecutor(settings, artifacts)
     runtime = SimpleNamespace(db=database, artifacts=artifacts, queries=executor, toolchain="test")
@@ -65,7 +65,8 @@ async def test_sales_on_oversized_catalog(database, settings, build_request, tmp
     deployments = DeploymentService(DeploymentStore(database), lambda *_: "b" * 40, builds=builds,
                                    catalogs=CatalogService(builds, artifacts, executor.lineage, 4096))
     transport = httpx.ASGITransport(app=create_app(settings))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as api:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test",
+                                 headers={"Authorization": "Bearer fixture-token"}) as api:
         assert (await api.get("/deployments/current", params=target)).json()["activeBuildId"] is None
         args = {**build_request.model_dump(mode="json", by_alias=True), "deploymentPolicy": "ON_SUCCESS"}
         build_id = (await api.post("/builds", json=args)).raise_for_status().json()["buildId"]
@@ -92,12 +93,17 @@ async def test_sales_on_oversized_catalog(database, settings, build_request, tmp
         query = {**metric, "mode": "QUERY", "groupBy": [{"optionId": channel}],
                  "orderBy": [{"fieldId": channel, "direction": "ASC"}],
                  "startTime": "2024-01-01T00:00:00", "endTime": "2024-01-31T23:59:59"}
-        result = (await api.post("/query", params=fixed, json=query)).raise_for_status().json()
+        async def submit(query_body):
+            return await api.post("/query", params=fixed, json={
+                "query": query_body, "policy": {"buildId": build_id, "rowRules": [], "columnRules": []},
+            })
+
+        result = (await submit(query)).raise_for_status().json()
         assert [(row[0], float(row[1])) for row in result["rows"]] == [("new", 2.0), ("paid", 12.34)]
-        empty = (await api.post("/query", params=fixed, json={
+        empty = (await submit({
             **query, "filters": [{"optionId": channel, "operator": "=", "value": "missing"}]})).json()
         assert empty["columns"] and empty["rows"] == []
-        invalid = await api.post("/query", params=fixed, json={**query, "groupBy": [{"optionId": "invalid"}]})
+        invalid = await submit({**query, "groupBy": [{"optionId": "invalid"}]})
         assert invalid.status_code == 422 and invalid.json()["error"]["code"] == "INVALID_DIMENSION_OPTION"
 
         # 部署切换后仍按调用方指定的旧构建查询，并返回被回收的构建身份。
@@ -106,5 +112,5 @@ async def test_sales_on_oversized_catalog(database, settings, build_request, tmp
         await finish(second_id)
         assert deployments.reconcile(key, 2).deployment_status == "DEPLOYED"
         assert (await api.get("/deployments/current", params=target)).json()["activeBuildId"] == second_id
-        retired = (await api.post("/query", params=fixed, json=query)).json()["error"]
+        retired = (await submit(query)).json()["error"]
         assert (retired["code"], retired["buildId"]) == ("ARTIFACT_UNAVAILABLE", build_id)

@@ -58,7 +58,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.add_middleware(RequestBodyLimitMiddleware)
     register_exception_handlers(app)
     for routes in (builds.router(build_service), deployments.router(deployment_service),
-                   catalog.router(catalog_service), queries.router(query_service),
+                   catalog.router(catalog_service), queries.router(query_service, settings.service_token),
                    system.router(settings, runtime.db)):
         app.include_router(routes)
 

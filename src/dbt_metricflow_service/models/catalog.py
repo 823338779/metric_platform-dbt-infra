@@ -28,3 +28,6 @@ class ResourceView(Contract):
     resource_id: str = Field(description="dbt 原生资源 unique_id")
     resource: JsonObject = Field(description="完整的 dbt 原生节点定义")
     source: ResourceSourceView | None = Field(default=None, description="对应的完整源码文件；无路径或输入快照时为空")
+    policy_columns: dict[str, str] | None = Field(
+        default=None, description="构建时完整物理列名与类型；无受信证据时为空",
+    )

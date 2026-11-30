@@ -18,7 +18,8 @@ ENVIRONMENT = "00000000-0000-0000-0000-000000000001"
 def api(monkeypatch, settings, build_request):
     now = datetime.now(UTC)
     build = StoredBuild(
-        build_id=BUILD_ID, project_id="project", input_set_id="input", project_digest=None, repository=build_request.repository,
+        build_id=BUILD_ID, project_id="project", input_set_id="input", project_digest=None,
+        repository=build_request.repository,
         branch_name="main", environment=ENVIRONMENT, environment_id=ENVIRONMENT,
         toolchain_version="test", caller="service",
         idempotency_key=str(build_request.idempotency_key),
@@ -29,7 +30,7 @@ def api(monkeypatch, settings, build_request):
     queries = SimpleNamespace(execute_query=Mock(return_value=DataQueryResult(rows=[["中文"]], sql="select 1")),
                               available_dimensions=lambda *args: DimensionQueryResult(),
                               lineage=lambda *args: [{"unique_id": "model.orders"}])
-    artifacts = SimpleNamespace(read_file=lambda *args: b"source")
+    artifacts = SimpleNamespace(read_file=lambda *args, **kwargs: b"{}" if kwargs else b"source")
     runtime = SimpleNamespace(db=SimpleNamespace(check=lambda: None), artifacts=artifacts,
                               toolchain="test", queries=queries)
     monkeypatch.setattr("dbt_metricflow_service.api.app.Runtime", lambda _: runtime)
@@ -48,7 +49,7 @@ def api(monkeypatch, settings, build_request):
     monkeypatch.setattr("dbt_metricflow_service.engines.dbt.DbtClient.resource",
                         lambda *args: {"unique_id": "model.orders"})
     monkeypatch.setattr("dbt_metricflow_service.engines.dbt.DbtClient.source_path", lambda *args: "models/orders.sql")
-    app = create_app(settings)
+    app = create_app(replace(settings, service_token="fixture-policy-token"))
     return TestClient(app), app, queries
 
 
@@ -63,7 +64,8 @@ def api(monkeypatch, settings, build_request):
     ("GET", f"/deployments?repository=repo&environmentId={ENVIRONMENT}", None, 200, "items"),
     ("GET", f"/deployments/current?repository=repo&environmentId={ENVIRONMENT}&branchName=main", None, 200, "version"),
     ("POST", f"/query/available-dimensions?build_id={BUILD_ID}", {"metrics": ["revenue"]}, 200, "dimensions"),
-    ("POST", f"/query?build_id={BUILD_ID}", {"mode": "QUERY", "metrics": ["revenue"]}, 200, "rows"),
+    ("POST", f"/query?build_id={BUILD_ID}", {"query": {"mode": "QUERY", "metrics": ["revenue"]},
+        "policy": {"buildId": BUILD_ID, "rowRules": [], "columnRules": []}}, 200, "rows"),
     ("GET", "/health/live", None, 200, "status"),
     ("GET", "/health/ready", None, 200, "status"),
     ("GET", "/versions", None, 200, "dbt-core"),
@@ -72,12 +74,39 @@ def test_all_http_operations(api, build_request, monkeypatch, method, path, body
     client, _, _ = api
     monkeypatch.setattr("shutil.which", lambda *args: None)
     payload = build_request.model_dump(mode="json", by_alias=True) if body == "build" else body
-    response = client.request(method, path, json=payload)
+    response = client.request(method, path, json=payload, headers={"Authorization": "Bearer fixture-policy-token"})
     assert response.status_code == status, response.text
     if key:
         assert key in response.json()
     else:
         assert isinstance(response.json(), list)
+
+
+@pytest.mark.parametrize("payload,headers,status", [
+    ({"mode": "QUERY", "metrics": ["revenue"]}, {}, 422),
+    ({"query": {"mode": "QUERY", "metrics": ["revenue"]},
+      "policy": {"buildId": BUILD_ID, "rowRules": [], "columnRules": []}}, {}, 401),
+])
+def test_metric_queries_require_authenticated_policy(api, payload, headers, status):
+    client, _, queries = api
+    response = client.post(f"/query?build_id={BUILD_ID}", json=payload, headers=headers)
+    assert response.status_code == status
+    queries.execute_query.assert_not_called()
+
+
+@pytest.mark.parametrize("policy", [
+    {"buildId": ENVIRONMENT, "rowRules": [], "columnRules": []},
+    {"buildId": BUILD_ID, "rowRules": []},
+    {"buildId": BUILD_ID, "rowRules": [{"nodeId": "orders", "columnName": "store", "columnType": "INT",
+                                        "operator": "IN", "values": [101]}] * 2, "columnRules": []},
+    {"buildId": BUILD_ID, "rowRules": [], "columnRules": [{"nodeId": "orders", "columns": ["cost", "cost"]}]},
+])
+def test_invalid_policy_never_runs_executor(api, policy):
+    client, _, queries = api
+    response = client.post(f"/query?build_id={BUILD_ID}", headers={"Authorization": "Bearer fixture-policy-token"},
+                           json={"query": {"mode": "QUERY", "metrics": ["sales"]}, "policy": policy})
+    assert response.status_code == 422
+    queries.execute_query.assert_not_called()
 
 
 def test_build_requires_uuid_idempotency_key(api, build_request):
@@ -98,8 +127,10 @@ def test_openapi_describes_modes_and_system_responses(api):
     catalog_content = paths["/builds/{build_id}/catalog"]["get"]["responses"]["200"]["content"]
     assert catalog_content["application/json"]["schema"]["type"] == "array"
     schema = paths["/query"]["post"]["requestBody"]["content"]["application/json"]["schema"]
-    assert schema["discriminator"]["propertyName"] == "mode"
-    assert set(schema["discriminator"]["mapping"]) == {"QUERY", "EXPLAIN", "PREVIEW", "DIMENSION_VALUES"}
+    envelope, flat = schema["anyOf"]
+    assert envelope["$ref"].endswith("/MetricQueryEnvelope")
+    assert flat["discriminator"]["propertyName"] == "mode"
+    assert set(flat["discriminator"]["mapping"]) == {"EXPLAIN", "PREVIEW", "DIMENSION_VALUES"}
     for path in ["/health/live", "/health/ready", "/versions"]:
         assert paths[path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
 

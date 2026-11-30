@@ -1,5 +1,6 @@
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -74,7 +75,8 @@ def test_real_build_and_all_http_operations(database, settings, build_request, t
     runtime = SimpleNamespace(db=database, artifacts=artifacts, queries=executor, toolchain="test-toolchain")
     monkeypatch.setattr("dbt_metricflow_service.api.app.Runtime", lambda _: runtime)
     monkeypatch.setattr("dbt_metricflow_service.api.app.remote_head", lambda *args, **kwargs: "b" * 40)
-    client = TestClient(create_app(settings))
+    client = TestClient(create_app(replace(settings, service_token="fixture-policy-token")))
+    client.headers.update({"Authorization": "Bearer fixture-policy-token"})
     body = build_request.model_dump(mode="json", by_alias=True)
     body["deploymentPolicy"] = "ON_SUCCESS"
     accepted = client.post("/builds", json=body)
@@ -127,14 +129,16 @@ def test_real_build_and_all_http_operations(database, settings, build_request, t
     assert dimensions.status_code == 200, dimensions.text
     status = next(row for row in dimensions.json()["dimensions"] if row["name"] == "status")
     assert "valueType" not in status
+    policy = {"buildId": build_id, "rowRules": [], "columnRules": []}
     for mode, fields in [
         ("QUERY", {"metrics": ["revenue"], "groupBy": [{"optionId": status["optionId"]}]}),
         ("EXPLAIN", {"metrics": ["revenue"]}),
         ("PREVIEW", {"selector": "orders"}),
         ("DIMENSION_VALUES", {"metrics": ["revenue"], "dimensionOptionId": status["optionId"]}),
     ]:
+        query = {"mode": mode, "limit": 1, **fields}
         response = client.post("/query", params={"build_id": build_id},
-                               json={"mode": mode, "limit": 1, **fields})
+                               json={"query": query, "policy": policy} if mode == "QUERY" else query)
         assert response.status_code == 200, (mode, response.text)
         payload = response.json()
         assert payload["mode"] == mode and "boundaryPolicy" not in payload
@@ -146,10 +150,10 @@ def test_real_build_and_all_http_operations(database, settings, build_request, t
             assert "sql" not in payload
         if mode == "PREVIEW":
             assert "normalizedTimeRange" not in payload
-    filtered = client.post("/query", params={"build_id": build_id}, json={
+    filtered = client.post("/query", params={"build_id": build_id}, json={"policy": policy, "query": {
         "mode": "QUERY", "metrics": ["revenue"],
         "filters": [{"optionId": status["optionId"], "operator": "IN", "value": ["paid"]}],
-    })
+    }})
     assert filtered.status_code == 200, filtered.text
     assert float(filtered.json()["rows"][0][0]) == 12.34
     service = BuildService(builds, "test-toolchain", settings)

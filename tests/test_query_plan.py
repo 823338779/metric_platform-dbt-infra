@@ -8,7 +8,7 @@ from dbt_metricflow_service.application.errors import ServiceError
 from dbt_metricflow_service.application.queries import QueryService
 from dbt_metricflow_service.application.query_plan import compile_query, normalize_query, resolve_dimensions
 from dbt_metricflow_service.engines.models import DataQueryResult, DimensionQueryResult, NativeDimension
-from dbt_metricflow_service.models.queries import QueryRequest
+from dbt_metricflow_service.models.queries import DatasetPolicyContext, QueryRequest
 
 BUILD_ID = "00000000-0000-0000-0000-000000000001"
 
@@ -62,8 +62,9 @@ def test_time_range_rejection_happens_before_execution():
     request = TypeAdapter(QueryRequest).validate_python({
         "mode": "QUERY", "metrics": ["revenue"], "startTime": "2024-02-01", "endTime": "2024-01-01",
     })
+    policy = DatasetPolicyContext(build_id=BUILD_ID, row_rules=[], column_rules=[])
     with pytest.raises(ServiceError) as caught:
-        service.submit(BUILD_ID, request)
+        service.submit(BUILD_ID, request, policy)
     assert caught.value.error.code == "INVALID_TIME_RANGE"
     execute.assert_not_called()
 

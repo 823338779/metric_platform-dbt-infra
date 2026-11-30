@@ -21,9 +21,18 @@ from ..engines.metricflow import MetricFlowClient
 from ..engines.models import DataQueryResult, DimensionQueryResult
 from ..models.contracts import JsonObject
 from ..models.execution import SNAPSHOT_TARGET
-from ..models.queries import BoundDimension, DimensionValuesRequest, MetricQueryRequest, PreviewRequest, QueryRequest
+from ..models.queries import (
+    BoundDimension,
+    DatasetPolicyContext,
+    DimensionValuesRequest,
+    MetricQueryRequest,
+    PreviewRequest,
+    QueryMode,
+    QueryRequest,
+)
 from ..platform.execution_profile import ExecutionConfigurationError, materialized_profile
 from ..platform.manifest_capture import ManifestCapture
+from ..platform.policy_catalog import read_policy_catalog
 from ..settings import Settings
 from ..storage.artifacts import ArtifactStore
 from ..storage.records import StoredBuild
@@ -63,14 +72,25 @@ class QueryExecutor:
                                    build_id=build.build_id) from error
         return asyncio.run(run_serialized(invoke))
 
-    def execute_query(self, build: StoredBuild, request: QueryRequest) -> DataQueryResult:
+    def execute_query(self, build: StoredBuild, request: QueryRequest,
+                      policy: DatasetPolicyContext | None = None) -> DataQueryResult:
+        if request.mode == QueryMode.QUERY and (policy is None or str(policy.build_id) != str(build.build_id)):
+            raise ServiceError(strings.INVALID_REQUEST, "metric query requires build-bound policy", 422)
+
         def invoke() -> DataQueryResult:
             with self._engine_context(build) as (manifest, project, profiles):
                 if isinstance(request, PreviewRequest):
                     return DbtClient(manifest).preview(
                         request.selector, project=project, profiles=profiles, limit=request.limit,
                     )
-                client = MetricFlowClient(manifest, project=project, profiles=profiles)
+                # 仅受管指标查询读取固定构建的物理字段证据，空策略可使用历史构建。
+                if policy is not None:
+                    inventory = (read_policy_catalog(self.artifacts, _output_set(build))
+                                 if policy.row_rules or policy.column_rules else {})
+                    client = MetricFlowClient(manifest, project=project, profiles=profiles,
+                                              policy=policy, policy_catalog=inventory)
+                else:
+                    client = MetricFlowClient(manifest, project=project, profiles=profiles)
                 if isinstance(request, MetricQueryRequest) and any(
                     isinstance(group, BoundDimension) for group in request.group_by
                 ):

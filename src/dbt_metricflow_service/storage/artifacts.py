@@ -235,6 +235,10 @@ def _decode(row: StoredArtifactFile, max_file_bytes: int) -> bytes:
     return content
 
 
+class ArtifactFormatMismatch(ValueError):
+    """集合未使用调用方要求的受信产物格式。"""
+
+
 class ArtifactStore:
     def __init__(self, database: Database, *, max_file_bytes: int = MAX_FILE_BYTES,
                  max_set_bytes: int = MAX_SET_BYTES) -> None:
@@ -344,7 +348,7 @@ class ArtifactStore:
         for row in files:
             _decode(row, self.max_file_bytes)
 
-    def read_file(self, set_id: str, relative_path: str) -> bytes:
+    def read_file(self, set_id: str, relative_path: str, *, required_format: str | None = None) -> bytes:
         # 仅读取指定文件即可进行 API 前置校验，不必还原整个项目目录。
         relative_path = _relative(relative_path).as_posix()
         with self.database.session() as session:
@@ -354,6 +358,9 @@ class ArtifactStore:
             )
             if metadata is None or metadata.state != SEALED:
                 raise ValueError(UNSEALED_ARTIFACT_FILE_MESSAGE)
+            # 先核对数据库记录里的格式，再读取仅该版本才可信的文件。
+            if required_format is not None and metadata.format_version != required_format:
+                raise ArtifactFormatMismatch()
             row = entity_record(session.get(ArtifactFile, (set_id, relative_path)), StoredArtifactFile)
             if row is None:
                 raise ValueError(MISSING_ARTIFACT_FILE_MESSAGE)

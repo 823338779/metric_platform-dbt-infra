@@ -27,13 +27,18 @@ buildId、commitSha、mode 仍保留在查询结果中。资源详情仍是 buil
 | PREVIEW | selector | limit |
 | DIMENSION_VALUES | metrics、dimensionOptionId | filters、startTime、endTime、limit |
 
+指标取数由平台发送 Bearer 凭据。示例使用显式空规则，policy.buildId 须与 URL 一致。
+
 metrics 至少一个指标；limit 默认 1000，范围 1–10000；selector 不能是空白文本。
 过滤操作仍为 `= != > >= < <= IN`，最终还要满足该维度公开的 operators。
 IN 要求 1–100 个有限 JSON 标量，其他操作只接受单个字符串、数字或布尔值；null、对象和嵌套数组不接受。
 零、false 和空字符串是合法标量，不按真假忽略。指标、维度及粒度语义继续由 SDK 决定。
 
 ```json
-{"mode":"QUERY","metrics":["revenue"],"groupBy":[{"optionId":"选项ID"}],"limit":100}
+{
+  "query": {"mode":"QUERY","metrics":["revenue"],"groupBy":[{"optionId":"选项ID"}],"limit":100},
+  "policy": {"buildId":"00000000-0000-0000-0000-000000000001","rowRules":[],"columnRules":[]}
+}
 ```
 
 ```json

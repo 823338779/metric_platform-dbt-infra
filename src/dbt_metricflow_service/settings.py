@@ -49,6 +49,9 @@ EXECUTION_INSTANCES = strings.EXECUTION_INSTANCES
 EXECUTION_CREDENTIALS = strings.EXECUTION_CREDENTIALS
 
 
+DBT_SERVICE_TOKEN = "DBT_SERVICE_TOKEN"
+
+
 def _materialize_profiles(profiles: DbtProfiles, temp_root: Path) -> Path:
     # 保留 Jinja 模板，密码和任务 schema 仍由 dbt 进程从环境读取。
     content = yaml.safe_dump(
@@ -99,6 +102,9 @@ class Settings:
     # HTTP 服务监听地址与端口，不影响管理命令的数据库连接。
     server_host: str = strings.LISTEN_HOST
     server_port: int = 8000
+
+    # 指标平台到本服务的凭据，禁止进入日志对象表示。
+    service_token: str | None = field(default=None, repr=False)
 
     # 物理实例身份与地址别名，仅为基础设施准入，不含环境落点配置。
     execution_instances: dict[str, ExecutionInstance] = field(default_factory=dict)
@@ -174,6 +180,7 @@ class Settings:
         credentials = (EXECUTION_CREDENTIALS_ADAPTER.validate_json(os.environ[EXECUTION_CREDENTIALS])
                        if EXECUTION_CREDENTIALS in os.environ else config.EXECUTION_CREDENTIALS)
         settings = cls(
+            service_token=os.getenv(DBT_SERVICE_TOKEN),
             execution_instances=instances,
             execution_credentials=credentials,
             profiles_dir=path(strings.DBT_PROFILES_DIR, config.DBT_PROFILES_DIR, DEFAULT_PROFILES_DIR),

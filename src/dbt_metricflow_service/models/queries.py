@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import Field, JsonValue, field_validator, model_validator
+from pydantic import Field, JsonValue, StrictInt, StrictStr, field_validator, model_validator
 
 from dbt_metricflow_service import constants as strings
 
@@ -111,6 +111,57 @@ class PreviewRequest(Contract):
 
 
 QueryRequest = Annotated[MetricQueryRequest | DimensionValuesRequest | PreviewRequest, Field(discriminator="mode")]
+
+
+class ExecutedMetricQuery(MetricQueryRequest):
+    # 内部受信请求只允许实际计算指标的模式。
+    mode: Literal[QueryMode.QUERY]
+
+
+class ExplainQuery(MetricQueryRequest):
+    # 扁平请求仅保留既有的编译入口。
+    mode: Literal[QueryMode.EXPLAIN]
+
+
+class RowRule(Contract):
+    node_id: str = Field(min_length=1, description="固定构建内受限模型")
+    column_name: str = Field(min_length=1, description="用于匹配账号属性的物理列")
+    column_type: str = Field(min_length=1, description="封存的物理列类型")
+    operator: Literal["IN"] = Field(description="结构化集合成员判断")
+    values: list[StrictStr | StrictInt] = Field(description="按目标列类型解析的账号属性")
+
+
+class ColumnRule(Contract):
+    node_id: str = Field(min_length=1, description="禁用列所属模型")
+    columns: list[str] = Field(min_length=1, description="当前账号禁止访问的列名")
+
+
+class DatasetPolicyContext(Contract):
+    build_id: UUID = Field(description="策略对应的固定构建")
+    row_rules: list[RowRule] = Field(description="显式解析完成的行条件")
+    column_rules: list[ColumnRule] = Field(description="显式解析完成的列拒绝判定")
+
+    @model_validator(mode="after")
+    def unique_targets(self) -> Self:
+        # 行规则按模型和物理列唯一，避免内部契约歧义。
+        if len({(rule.node_id, rule.column_name) for rule in self.row_rules}) != len(self.row_rules):
+            raise ValueError("duplicate row policy target")
+        # 每个模型对应一次完整的列判定；空名称或重复条目均无确定含义。
+        seen = set()
+        for rule in self.column_rules:
+            if (rule.node_id in seen or len(set(rule.columns)) != len(rule.columns)
+                    or not all(column.strip() for column in rule.columns)):
+                raise ValueError("invalid column policy")
+            seen.add(rule.node_id)
+        return self
+
+
+class MetricQueryEnvelope(Contract):
+    query: ExecutedMetricQuery = Field(description="业务指标查询")
+    policy: DatasetPolicyContext = Field(description="仅由认证平台提供的权限判定")
+
+
+OtherQuery = Annotated[ExplainQuery | DimensionValuesRequest | PreviewRequest, Field(discriminator="mode")]
 
 
 class DimensionOption(Contract):

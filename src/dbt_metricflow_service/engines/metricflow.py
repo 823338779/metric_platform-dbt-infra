@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime
 from decimal import Decimal
 from functools import cached_property
 from pathlib import Path
-from typing import Final
+from threading import get_ident
+from typing import Final, cast
 
 from dbt.adapters.base import BaseAdapter
 from dbt.adapters.factory import get_adapter_by_type
+from dbt_common.events.event_manager import EventManager, IEventManager
+from dbt_common.events.event_manager_client import ctx_set_event_manager, get_event_manager
 from dbt_metricflow.cli.dbt_connectors.adapter_backed_client import AdapterBackedSqlClient
 from dbt_metricflow.cli.dbt_connectors.dbt_config_accessor import dbtProjectMetadata
 from metricflow.engine.metricflow_engine import (
@@ -17,7 +23,11 @@ from metricflow.engine.metricflow_engine import (
     OutputColumnOrderMode,
 )
 from metricflow_semantic_interfaces.type_enums.time_granularity import TimeGranularity
-from metricflow_semantics.errors.error_classes import InformativeUserError, InvalidQueryException
+from metricflow_semantics.errors.error_classes import (
+    DimensionValueMappingError,
+    InformativeUserError,
+    InvalidQueryException,
+)
 from metricflow_semantics.model.semantic_manifest_lookup import SemanticManifestLookup
 from metricflow_semantics.naming.linkable_spec_name import StructuredLinkableSpecName
 from metricflow_semantics.protocols.query_parameter import GroupByQueryParameter
@@ -27,6 +37,7 @@ from pydantic import JsonValue
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.adapters.starrocks import STARROCKS_ADAPTER, StarRocksSqlClient
+from dbt_metricflow_service.application.errors import ServiceError
 from dbt_metricflow_service.engines import InvalidDimensionsRequest
 from dbt_metricflow_service.engines.dbt import DbtClient
 from dbt_metricflow_service.engines.models import (
@@ -39,8 +50,11 @@ from dbt_metricflow_service.engines.models import (
     ResolvedBoundPath,
 )
 
+from ..models.queries import DatasetPolicyContext
+from ..platform.policy_catalog import PolicyRelation
 from .planning import PlanningSqlClient
 from .results import serialize_rows
+from .sql_policy import unverifiable
 
 FILTER_VALUE_UNSUPPORTED_MESSAGE: Final[str] = '筛选值类型不支持'
 IN_FILTER_LIMIT_MESSAGE: Final[str] = 'IN 筛选值超限'
@@ -88,8 +102,36 @@ def _group_by_parameter(path: ResolvedBoundPath) -> GroupByQueryParameter:
     return DimensionOrEntityParameter(name=path.token)
 
 
+PRIVATE_LOG_NAMES: Final = ("metricflow", "dbt", "mysql", "sqlglot")
+
+
+@contextmanager
+def _private_query_logs() -> Iterator[None]:
+    # 上游在 SQL client 之前记录原始查询计划。在处理器上只屏蔽当前线程的引擎记录。
+    thread_id = get_ident()
+
+    def permit(record: logging.LogRecord) -> bool:
+        return record.thread != thread_id or not record.name.startswith(PRIVATE_LOG_NAMES)
+
+    loggers = list(logging.Logger.manager.loggerDict.values())
+    handlers = {handler for logger in [logging.getLogger(), *loggers] if isinstance(logger, logging.Logger)
+                for handler in logger.handlers}
+    for handler in handlers:
+        handler.addFilter(permit)
+    try:
+        yield
+    finally:
+        for handler in handlers:
+            handler.removeFilter(permit)
+
+
 class MetricFlowClient:
-    def __init__(self, manifest: bytes, *, project: Path | None = None, profiles: Path | None = None) -> None:
+    def __init__(self, manifest: bytes, *, project: Path | None = None, profiles: Path | None = None,
+                 policy: DatasetPolicyContext | None = None, policy_catalog: dict[str, PolicyRelation] | None = None,
+                 ) -> None:
+        # 两项上下文来自同一请求；构建证据在待执行 SQL 的实际 adapter 上解释。
+        self._policy = policy
+        self._policy_catalog = policy_catalog
         self._dbt = DbtClient(manifest)
         self._project = project
         self._profiles = profiles
@@ -111,6 +153,10 @@ class MetricFlowClient:
     def _sql_client(self) -> AdapterBackedSqlClient:
         adapter = self._adapter
         # StarRocks 复用 dbt adapter 执行查询；其他 adapter 保持上游 MetricFlow 客户端。
+        if self._policy is not None and (self._policy.row_rules or self._policy.column_rules):
+            if adapter.type() != STARROCKS_ADAPTER:
+                raise unverifiable()
+            return StarRocksSqlClient(adapter, policy=self._policy, catalog=self._policy_catalog)
         return (
             StarRocksSqlClient(adapter) if adapter.type() == STARROCKS_ADAPTER else AdapterBackedSqlClient(adapter)
         )
@@ -129,13 +175,30 @@ class MetricFlowClient:
 
     def available_dimensions(self, metrics: tuple[str, ...]) -> DimensionQueryResult:
         """读取所选指标的可用维度；仅目录校验错误转换为可公开的业务错误。"""
-        engine = self._dimension_engine
-        try:
-            return available_dimensions(engine, metrics)
-        except ValueError as error:
-            raise InvalidDimensionsRequest(INVALID_METRICS_DIMENSIONS_MESSAGE) from error
+        with _private_query_logs() if self._policy is not None else nullcontext():
+            engine = self._dimension_engine
+            try:
+                return available_dimensions(engine, metrics)
+            except ValueError:
+                pass
+            raise InvalidDimensionsRequest(INVALID_METRICS_DIMENSIONS_MESSAGE)
 
     def query(self, request: CompiledQuery) -> DataQueryResult:
+        if self._policy is None:
+            return self._query(request)
+        with _private_query_logs():
+            try:
+                return self._query(request)
+            except ServiceError:
+                raise
+            except (InvalidDimensionsRequest, DimensionValueMappingError):
+                failure = ServiceError(strings.INVALID_QUERY, "指标查询参数无效", 422)
+            except Exception:
+                failure = ServiceError(strings.COMMAND_FAILED, "指标查询执行失败", 503)
+            # 规划异常可能带用户表达式或原 SQL，离开异常处理块后再交付安全错误。
+            raise failure
+
+    def _query(self, request: CompiledQuery) -> DataQueryResult:
         engine = self._engine
         mf_request = MetricFlowQueryRequest.create(
             metric_names=request.metrics,
@@ -166,7 +229,16 @@ class MetricFlowClient:
             if request.mode is QueryMode.EXPLAIN:
                 explained = engine.explain(mf_request)
                 return DataQueryResult(sql=explained.sql_statement.sql)
-            result = engine.query(mf_request)
+            if self._policy is None:
+                result = engine.query(mf_request)
+            else:
+                # 空策略沿用原 adapter，也会发出带 SQL 的 dbt 事件。初始化后在引擎串行槽内隔离回调。
+                original_events = get_event_manager()
+                ctx_set_event_manager(cast(IEventManager, EventManager()))
+                try:
+                    result = engine.query(mf_request)
+                finally:
+                    ctx_set_event_manager(original_events)
         except InformativeUserError as error:
             raise InvalidDimensionsRequest(INVALID_METRICS_DIMENSIONS_MESSAGE) from error
         if result.result_df is None:

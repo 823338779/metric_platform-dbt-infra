@@ -13,7 +13,19 @@ from dbt_metricflow_service.application.errors import ServiceError
 from dbt_metricflow_service.engines.models import DataQueryResult, DimensionQueryResult, NativeDimension
 from dbt_metricflow_service.execution.embedded import ENGINE_LOCK, run_serialized
 from dbt_metricflow_service.execution.query import QueryExecutor
-from dbt_metricflow_service.models.queries import QueryRequest
+from dbt_metricflow_service.models.queries import DatasetPolicyContext, QueryRequest
+
+
+def test_project_environment_excludes_service_credential(monkeypatch):
+    import os
+
+    from dbt_metricflow_service.execution.embedded import create_output, engine_environment
+    from dbt_metricflow_service.settings import DBT_SERVICE_TOKEN
+
+    monkeypatch.setenv(DBT_SERVICE_TOKEN, "fixture-only")
+    with engine_environment({}, create_output(1024)):
+        assert DBT_SERVICE_TOKEN not in os.environ
+    assert os.environ[DBT_SERVICE_TOKEN] == "fixture-only"
 
 
 def test_available_dimensions_reads_saved_manifest_each_request_without_workspace(monkeypatch, settings):
@@ -80,7 +92,8 @@ def test_dimension_query_uses_one_context_and_one_client(monkeypatch, settings):
     executor = QueryExecutor(settings, object())
     monkeypatch.setattr(executor, "_engine_context", context)
     monkeypatch.setattr("dbt_metricflow_service.execution.query.MetricFlowClient", Client)
-    assert executor.execute_query(build, request).rows == [["paid"]]
+    policy = DatasetPolicyContext(build_id=build.build_id, row_rules=[], column_rules=[])
+    assert executor.execute_query(build, request, policy).rows == [["paid"]]
     assert calls == ["enter", "client", "discover", "execute", "exit"]
 
 
@@ -182,7 +195,8 @@ def test_executor_calls_one_native_query_for_bound_request(monkeypatch, settings
         yield b"{}", settings.temp_root, settings.temp_root
 
     monkeypatch.setattr(executor, "_engine_context", context)
-    result = executor.execute_query(build, request)
+    policy = DatasetPolicyContext(build_id=build.build_id, row_rules=[], column_rules=[])
+    result = executor.execute_query(build, request, policy)
     assert result.rows == [["CN"]] and result.truncated
     assert len(calls) == 1
     native = calls[0]
