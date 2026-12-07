@@ -106,7 +106,7 @@ PRIVATE_LOG_NAMES: Final = ("metricflow", "dbt", "mysql", "sqlglot")
 
 
 @contextmanager
-def _private_query_logs() -> Iterator[None]:
+def private_query_logs() -> Iterator[None]:
     # 上游在 SQL client 之前记录原始查询计划。在处理器上只屏蔽当前线程的引擎记录。
     thread_id = get_ident()
 
@@ -175,7 +175,7 @@ class MetricFlowClient:
 
     def available_dimensions(self, metrics: tuple[str, ...]) -> DimensionQueryResult:
         """读取所选指标的可用维度；仅目录校验错误转换为可公开的业务错误。"""
-        with _private_query_logs() if self._policy is not None else nullcontext():
+        with private_query_logs() if self._policy is not None else nullcontext():
             engine = self._dimension_engine
             try:
                 return available_dimensions(engine, metrics)
@@ -186,7 +186,7 @@ class MetricFlowClient:
     def query(self, request: CompiledQuery) -> DataQueryResult:
         if self._policy is None:
             return self._query(request)
-        with _private_query_logs():
+        with private_query_logs():
             try:
                 return self._query(request)
             except ServiceError:

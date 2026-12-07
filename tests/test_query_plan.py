@@ -58,7 +58,7 @@ def test_query_selection_errors(options, fields, code):
 def test_time_range_rejection_happens_before_execution():
     execute = Mock()
     build = SimpleNamespace(build_id=BUILD_ID, config_snapshot=SimpleNamespace(business_timezone="UTC"))
-    service = QueryService(SimpleNamespace(load=lambda _: build), execute, Mock(), 1024)
+    service = QueryService(SimpleNamespace(load=lambda _: build), execute, Mock(), 1024, Mock())
     request = TypeAdapter(QueryRequest).validate_python({
         "mode": "QUERY", "metrics": ["revenue"], "startTime": "2024-02-01", "endTime": "2024-01-01",
     })
@@ -73,7 +73,7 @@ def test_query_limit_applies_to_final_utf8_response():
     build = SimpleNamespace(build_id=BUILD_ID, commit_sha="b" * 40,
                             config_snapshot=SimpleNamespace(business_timezone="UTC"))
     service = QueryService(SimpleNamespace(load=lambda _: build), lambda *args: DataQueryResult(rows=[["中文"]]),
-                           Mock(), 1024)
+                           Mock(), 1024, Mock())
     request = TypeAdapter(QueryRequest).validate_python({"mode": "PREVIEW", "selector": "orders"})
     result = service.submit(BUILD_ID, request)
     actual_size = len(result.model_dump_json(by_alias=True).encode())

@@ -28,6 +28,8 @@ def api(monkeypatch, settings, build_request):
         version=1, created_at=now, updated_at=now, finished_at=now,
     )
     queries = SimpleNamespace(execute_query=Mock(return_value=DataQueryResult(rows=[["中文"]], sql="select 1")),
+                              execute_sql=Mock(return_value=DataQueryResult(rows=[[3]], columns=[
+                                  {"name": "count", "type": "LONG"}])),
                               available_dimensions=lambda *args: DimensionQueryResult(),
                               lineage=lambda *args: [{"unique_id": "model.orders"}])
     artifacts = SimpleNamespace(read_file=lambda *args, **kwargs: b"{}" if kwargs else b"source")
@@ -109,6 +111,49 @@ def test_invalid_policy_never_runs_executor(api, policy):
     queries.execute_query.assert_not_called()
 
 
+SQL_BODY = {"sql": "SELECT COUNT(*) AS count FROM orders", "allowedDatasetNodeIds": ["model.orders"],
+            "policy": {"buildId": BUILD_ID, "rowRules": [], "columnRules": []}}
+SQL_URL = f"/query/sql?build_id={BUILD_ID}"
+TRUSTED = {"Authorization": "Bearer fixture-policy-token"}
+
+
+def test_sql_endpoint_authenticates_binds_build_and_requires_active_deployment(api, monkeypatch):
+    client, _, queries = api
+    assert client.post(SQL_URL, json=SQL_BODY).status_code == 401
+    assert client.post(SQL_URL, json={**SQL_BODY, "policy": {**SQL_BODY["policy"], "buildId": ENVIRONMENT}},
+                       headers=TRUSTED).status_code == 422
+    assert client.post(SQL_URL, json=SQL_BODY, headers=TRUSTED).status_code == 409
+    queries.execute_sql.assert_not_called()
+    monkeypatch.setattr("dbt_metricflow_service.storage.deployments.DeploymentStore.current",
+                        lambda *_: SimpleNamespace(active_build_id=BUILD_ID))
+    result = client.post(SQL_URL, json=SQL_BODY, headers=TRUSTED)
+    assert result.status_code == 200, result.text
+    assert result.json() == {"buildId": BUILD_ID, "commitSha": "b" * 40,
+                             "columns": [{"name": "count", "type": "LONG"}], "rows": [[3]], "resultTruncated": False}
+    assert queries.execute_sql.call_args.args[1].limit == 1000
+
+
+@pytest.mark.parametrize("overrides,removed", [
+    ({}, "policy"), ({}, "allowedDatasetNodeIds"), ({"sql": "   "}, None), ({"sql": "x" * 65537}, None),
+    ({"limit": 0}, None), ({"limit": 10001}, None), ({"limit": True}, None), ({"limit": "5"}, None),
+    ({"allowedDatasetNodeIds": [7]}, None), ({"mode": "QUERY"}, None),
+])
+def test_invalid_sql_request_fails_before_execution(api, overrides, removed):
+    client, _, queries = api
+    body = {**SQL_BODY, **overrides}
+    if removed:
+        del body[removed]
+    assert client.post(SQL_URL, json=body, headers=TRUSTED).status_code == 422
+    queries.execute_sql.assert_not_called()
+
+
+def test_sql_request_body_limit_precedes_json_parsing(api):
+    client, _, queries = api
+    response = client.post(SQL_URL, content=b"{", headers={**TRUSTED, "Content-Length": str(9 * 1024 * 1024)})
+    assert response.status_code == 413
+    queries.execute_sql.assert_not_called()
+
+
 def test_build_requires_uuid_idempotency_key(api, build_request):
     client, app, _ = api
     field = app.openapi()["components"]["schemas"]["BuildRequest"]["properties"]["idempotencyKey"]
@@ -120,7 +165,7 @@ def test_build_requires_uuid_idempotency_key(api, build_request):
 def test_openapi_describes_modes_and_system_responses(api):
     _, app, _ = api
     paths = app.openapi()["paths"]
-    assert sum(method in {"get", "post"} for item in paths.values() for method in item) == 15
+    assert sum(method in {"get", "post"} for item in paths.values() for method in item) == 16
     search = paths["/builds/{build_id}/catalog/search"]["get"]
     assert {p["name"] for p in search["parameters"]} == {
         "build_id", "keyword", "resourceId", "resourceType", "cursor", "limit"}

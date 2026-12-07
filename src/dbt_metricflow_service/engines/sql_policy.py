@@ -164,7 +164,8 @@ def _business_columns(scope: Scope, sources: dict[str, dict[str, bool]]) -> tupl
 
 
 def analyze_business_sql(sql: str, catalog: dict[str, PolicyRelation], policy: DatasetPolicyContext, *,
-                         default_catalog: str | None = None, default_schema: str | None = None) -> CheckedQuery:
+                         default_catalog: str | None = None, default_schema: str | None = None,
+                         allowed_node_ids: set[str] | None = None) -> CheckedQuery:
     try:
         # 所有策略目标必须能在该构建唯一定位；缺证据不按空规则解释。
         reverse = {(r["catalog"], r["schema"], r["identifier"]): node_id for node_id, r in catalog.items()}
@@ -201,6 +202,8 @@ def analyze_business_sql(sql: str, catalog: dict[str, PolicyRelation], policy: D
                     raise unverifiable()
                 relation_key = (source.catalog or default_catalog, source.db or default_schema, source.name)
                 node_id = reverse[relation_key]
+                if allowed_node_ids is not None and node_id not in allowed_node_ids:
+                    raise ServiceError("DATASET_ACCESS_DENIED", "业务查询引用了未获许可的数据集", 403)
                 relation = catalog[node_id]
                 fields = relation["columns"]
                 if not fields or len({n.casefold() for n in fields}) != len(fields):
@@ -218,6 +221,8 @@ def analyze_business_sql(sql: str, catalog: dict[str, PolicyRelation], policy: D
             else:
                 outputs[scope] = _business_columns(scope, sources)
         if seen != {id(t) for t in tree.find_all(exp.Table)}:
+            raise unverifiable()
+        if allowed_node_ids is not None and not reads:
             raise unverifiable()
         return CheckedQuery(tree, tuple(reads))
     except ServiceError:

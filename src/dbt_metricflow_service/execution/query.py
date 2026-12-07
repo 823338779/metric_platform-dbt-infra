@@ -10,6 +10,7 @@ from uuid import uuid4
 from metricflow_semantics.errors.error_classes import DimensionValueMappingError
 
 from dbt_metricflow_service import constants as strings
+from dbt_metricflow_service.adapters.starrocks import query_sql
 
 from ..application.catalog import RETIRED_OUTPUT_MESSAGE
 from ..application.errors import ServiceError
@@ -17,7 +18,7 @@ from ..application.query_bindings import resolve_query_bindings
 from ..application.query_plan import compile_query, resolve_dimensions
 from ..engines import InvalidDimensionsRequest
 from ..engines.dbt import DbtClient
-from ..engines.metricflow import MetricFlowClient
+from ..engines.metricflow import MetricFlowClient, private_query_logs
 from ..engines.models import DataQueryResult, DimensionQueryResult
 from ..models.contracts import JsonObject
 from ..models.execution import SNAPSHOT_TARGET
@@ -29,8 +30,9 @@ from ..models.queries import (
     PreviewRequest,
     QueryMode,
     QueryRequest,
+    SqlQueryRequest,
 )
-from ..platform.execution_profile import ExecutionConfigurationError, materialized_profile
+from ..platform.execution_profile import ExecutionConfigurationError, materialized_profile, validate_execution_target
 from ..platform.manifest_capture import ManifestCapture
 from ..platform.policy_catalog import read_policy_catalog
 from ..settings import Settings
@@ -55,6 +57,26 @@ class QueryExecutor:
     def __init__(self, settings: Settings, artifacts: ArtifactStore) -> None:
         self.settings = settings
         self.artifacts = artifacts
+
+    def execute_sql(self, build: StoredBuild, request: SqlQueryRequest) -> DataQueryResult:
+        if str(request.policy.build_id) != build.build_id:
+            raise ServiceError(strings.INVALID_REQUEST, "policy build mismatch", 422)
+        target = build.config_snapshot
+        try:
+            validate_execution_target(target, self.settings)
+        except ExecutionConfigurationError as error:
+            raise ServiceError(error.code, "execution configuration unavailable", 503) from None
+        if target.connection.type != strings.STARROCKS_ADAPTER:
+            raise ServiceError(strings.INVALID_REQUEST, "SQL queries require StarRocks", 422)
+        credential = self.settings.execution_credentials.get(target.credential_ref)
+        if credential is None:
+            raise ServiceError(strings.CREDENTIAL_UNAVAILABLE, "execution credential unavailable", 503)
+        try:
+            catalog = read_policy_catalog(self.artifacts, _output_set(build))
+        except (ValueError, KeyError):
+            raise ServiceError(strings.ARTIFACT_UNAVAILABLE, "sealed policy catalog unavailable", 503) from None
+        with private_query_logs():
+            return query_sql(request, catalog, target, credential)
 
     def available_dimensions(self, build: StoredBuild, metrics: tuple[str, ...]) -> DimensionQueryResult:
         def invoke() -> DimensionQueryResult:

@@ -15,6 +15,7 @@ from dbt_metricflow_service.storage.records import StoredBuild, StoredDeployment
 
 from ..models.builds import BuildRequest, BuildStatus, BuildView, ExecutionLogPage, ExecutionLogView
 from ..models.contracts import Page
+from ..models.deployments import DeploymentKey
 from ..models.service import ErrorView
 from ..storage.deployments import DeploymentStore
 from ..storage.execution_logs import ExecutionLogStore
@@ -69,6 +70,16 @@ class BuildService:
         if row is None:
             raise ServiceError(strings.BUILD_NOT_FOUND, MISSING_BUILD_MESSAGE, 404)
         return row
+
+    def load_active(self, build_id: UUID) -> StoredBuild:
+        build = self.load(build_id)
+        if build.branch_name and build.build_status == BuildStatus.SUCCEEDED:
+            key = DeploymentKey(repository=build.repository, environment=build.environment,
+                                branch_name=build.branch_name)
+            target = DeploymentStore(self.store.db).current(key)
+            if target and target.active_build_id == build.build_id:
+                return build
+        raise ServiceError("BUILD_NOT_ACTIVE", "query requires the active deployment", 409, build_id=str(build_id))
 
     def execution_logs(self, build_id: UUID | str, cursor: str | None = None, limit: int = 100) -> ExecutionLogPage:
         build = self.load(build_id)

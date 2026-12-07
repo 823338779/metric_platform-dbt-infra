@@ -42,7 +42,7 @@ def create_app(settings: Settings) -> FastAPI:
                                            partial(is_ancestor, temp_root=settings.temp_root),
                                            builds=build_service.store, catalogs=catalog_service)
     query_service = QueryService(build_service, runtime.queries.execute_query, runtime.queries.available_dimensions,
-                                 settings.max_result_bytes)
+                                 settings.max_result_bytes, runtime.queries.execute_sql)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

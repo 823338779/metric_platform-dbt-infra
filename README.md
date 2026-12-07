@@ -173,6 +173,7 @@ uv run --frozen dbt-service-admin build --file build-request.json
 | `GET /builds/{buildId}/lineage?selector=...` | 用 dbt 原生 selector 查询血缘，返回 `dbt ls --output json` 的节点数组 |
 | `POST /query/available-dimensions?build_id={build_id}` | build_id 为独立 URL 参数，请求体指定 metrics，200 同步返回可用的 dimensions 列表，包含时间粒度和允许的过滤操作 |
 | `POST /query?build_id={build_id}` | 指标 QUERY 使用平台 Bearer 凭据（环境变量 `DBT_SERVICE_TOKEN`），请求体为 `{query,policy:{buildId,rowRules,columnRules}}`。无规则时显式发送两个空数组。EXPLAIN、PREVIEW、DIMENSION_VALUES 的请求体直接携带 mode。结果大小由 MAX_RESULT_BYTES 控制，默认 8 MiB |
+| `POST /query/sql?build_id={build_id}` | 平台携带同一 Bearer 凭据提交 `{sql,limit,allowedDatasetNodeIds,policy:{buildId,rowRules,columnRules}}`。仅支持当前生效的 StarRocks 构建。每个实际读取的数据集均须在许可清单中，查询使用该构建封存的物理表及字段执行行列权限检查。默认返回 1000 行，最多 10000 行。结果含 `buildId`、`commitSha`、`columns`、`rows`、`resultTruncated`。 |
 
 目录、可用维度、查询始终使用选定 buildId；不重新解析当前部署。新构建不使旧构建目录和查询失效。QUERY/EXPLAIN 使用 metrics；分组/过滤/维度取值使用该构建及指标集合生成的 optionId。PREVIEW 使用 selector。请求体 `limit` 表示本次返回行数上限，默认 1000、最大 10000；查询请求不接受 `offset` 或 `idempotencyKey`。每次请求重新调用引擎，返回 QueryResult，不提供历史结果或分页读取。数值精度和 null 保留，时间按固定构建时区归一化。
 

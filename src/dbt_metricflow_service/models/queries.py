@@ -161,6 +161,13 @@ class MetricQueryEnvelope(Contract):
     policy: DatasetPolicyContext = Field(description="仅由认证平台提供的权限判定")
 
 
+class SqlQueryRequest(Contract):
+    sql: str = Field(min_length=1, max_length=65536, pattern=r"\S")
+    limit: StrictInt = Field(default=1000, ge=1, le=10000)
+    allowed_dataset_node_ids: list[Annotated[str, Field(min_length=1)]]
+    policy: DatasetPolicyContext
+
+
 OtherQuery = Annotated[ExplainQuery | DimensionValuesRequest | PreviewRequest, Field(discriminator="mode")]
 
 

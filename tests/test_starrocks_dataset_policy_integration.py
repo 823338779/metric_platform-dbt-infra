@@ -3,6 +3,8 @@
 import json
 import logging
 import os
+from dataclasses import replace
+from types import SimpleNamespace
 from uuid import uuid4
 
 import mysql.connector
@@ -14,11 +16,12 @@ from dbt_metricflow_service.application.errors import ServiceError
 from dbt_metricflow_service.engines.dbt import DbtClient
 from dbt_metricflow_service.engines.metricflow import MetricFlowClient
 from dbt_metricflow_service.engines.models import CompiledQuery, QueryMode
+from dbt_metricflow_service.execution.query import QueryExecutor
 from dbt_metricflow_service.models.configuration import ExecutionCredential
 from dbt_metricflow_service.models.execution import ExecutionSnapshot
-from dbt_metricflow_service.models.queries import DatasetPolicyContext
+from dbt_metricflow_service.models.queries import DatasetPolicyContext, SqlQueryRequest
 from dbt_metricflow_service.platform.manifest_capture import ManifestCapture
-from dbt_metricflow_service.platform.policy_catalog import capture_policy_catalog
+from dbt_metricflow_service.platform.policy_catalog import POLICY_FORMAT, POLICY_PATH, capture_policy_catalog
 
 ORDERS = "model.api_review.orders"
 DAILY = "model.api_review.daily"
@@ -129,6 +132,50 @@ def client_for(warehouse, stores=None, denied=(), *, row_column="status", dept=N
         buildId=BUILD, rowRules=row_rules, columnRules=[{"nodeId": ORDERS, "columns": denied}] if denied else []
     )
     return MetricFlowClient(manifest, project=project, profiles=project, policy=policy, policy_catalog=catalog)
+
+
+def test_raw_sql_on_sealed_catalog(warehouse, settings, caplog, capsys):
+    project, _, catalog, schema = warehouse
+    profile = yaml.safe_load((project / "profiles.yml").read_text(encoding="utf-8"))["execution"]["outputs"]["test"]
+    target = ExecutionSnapshot(environmentId=uuid4(), credentialRef="sr", catalog="default_catalog", schema=schema,
+                               connection={"type": "starrocks", "instanceId": "sr", "host": profile["host"],
+                                           "port": profile["port"]})
+    settings = replace(settings, execution_instances={"sr": {"type": "starrocks", "hosts": [profile["host"]],
+                                                               "port": profile["port"]}},
+                       execution_credentials={"sr": {"user": profile["username"], "password": profile["password"]}})
+    build = SimpleNamespace(build_id=str(BUILD), config_snapshot=target, output_set_id="output")
+
+    def read_file(set_id, path, *, required_format):
+        assert (set_id, path, required_format) == ("output", POLICY_PATH, POLICY_FORMAT)
+        return json.dumps(catalog).encode()
+
+    executor = QueryExecutor(settings, SimpleNamespace(read_file=read_file))
+    policy = client_for(warehouse, ["101", "102"], ["cost"])._policy
+
+    def query(sql, *, allowed=(ORDERS, DAILY), rules=policy, limit=1000):
+        request = SqlQueryRequest(sql=sql, allowedDatasetNodeIds=list(allowed), policy=rules, limit=limit)
+        return executor.execute_sql(build, request)
+
+    sql = "SELECT o.amount, d.amount AS total FROM orders o CROSS JOIN daily d ORDER BY o.amount"
+    result = query(sql, limit=1)
+    assert [field.name for field in result.columns] == ["amount", "total"]
+    assert result.rows == [[10, 70]] and result.truncated
+    assert query(sql).rows == [[10, 70], [20, 70]]
+    assert query("SELECT status, ds FROM orders ORDER BY id LIMIT 1").rows == [["101", "2024-01-01"]]
+    limited = query(sql + " LIMIT 1 OFFSET 1")
+    assert limited.rows == [[20, 70]] and not limited.truncated
+    assert query(sql, rules=client_for(warehouse, [])._policy).rows == []
+    assert query(sql, rules=client_for(warehouse)._policy).rows == [[10, 70], [20, 70], [40, 70]]
+    with pytest.raises(ServiceError) as forbidden:
+        query(sql, allowed=(ORDERS,))
+    assert forbidden.value.error.code == "DATASET_ACCESS_DENIED"
+    with pytest.raises(ServiceError) as forbidden:
+        query("SELECT amount FROM orders WHERE cost > 0")
+    assert forbidden.value.error.code == "COLUMN_ACCESS_DENIED"
+    with caplog.at_level(logging.DEBUG):
+        assert query("SELECT amount FROM orders WHERE token = 'rawSqlPrivacyMarker'").rows == []
+    streams = capsys.readouterr()
+    assert "rawSqlPrivacyMarker" not in caplog.text + streams.out + streams.err
 
 
 def test_metricflow_totals_grouping_and_account_changes(warehouse):

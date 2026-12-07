@@ -17,6 +17,8 @@ from ..models.queries import (
     QueryMode,
     QueryRequest,
     QueryResult,
+    SqlQueryRequest,
+    TabularResult,
 )
 from ..storage.records import StoredBuild
 from .builds import BuildService
@@ -31,11 +33,23 @@ class QueryService:
         execute: Callable[[StoredBuild, QueryRequest, DatasetPolicyContext | None], DataQueryResult],
         discover_dimensions: Callable[[StoredBuild, tuple[str, ...]], DimensionQueryResult],
         max_result_bytes: int,
+        execute_sql: Callable[[StoredBuild, SqlQueryRequest], DataQueryResult],
     ) -> None:
         self.builds = builds
         self.execute = execute
         self.discover_dimensions = discover_dimensions
         self.max_result_bytes = max_result_bytes
+        self.execute_sql = execute_sql
+
+    def submit_sql(self, build_id: UUID, request: SqlQueryRequest) -> TabularResult:
+        if request.policy.build_id != build_id:
+            raise ServiceError(strings.INVALID_REQUEST, "policy build mismatch", 422)
+        build = self.builds.load_active(build_id)
+        payload = self.execute_sql(build, request)
+        result = TabularResult(build_id=build.build_id, commit_sha=build.commit_sha,
+                               columns=payload.columns, rows=payload.rows, result_truncated=payload.truncated)
+        check_result_size(result, self.max_result_bytes, build.build_id)
+        return result
 
     def available_dimensions(
         self, build_id: UUID | str, request: AvailableDimensionsRequest,

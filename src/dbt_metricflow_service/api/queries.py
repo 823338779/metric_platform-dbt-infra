@@ -17,6 +17,8 @@ from ..models.queries import (
     MetricQueryEnvelope,
     OtherQuery,
     QueryResult,
+    SqlQueryRequest,
+    TabularResult,
 )
 
 BEARER_PREFIX = "Bearer "
@@ -25,6 +27,18 @@ CREDENTIAL_REQUIRED = "CREDENTIAL_REQUIRED"
 
 def router(service: QueryService, service_token: str | None) -> APIRouter:
     routes = APIRouter(prefix=strings.ROUTE_QUERY)
+
+    def require_credential(authorization: str | None) -> None:
+        expected = BEARER_PREFIX + (service_token or "")
+        if not service_token or not compare_digest((authorization or "").encode(), expected.encode()):
+            raise ServiceError(CREDENTIAL_REQUIRED, "service credential required", 401)
+
+    @routes.post("/sql", response_model=TabularResult, summary="执行受数据集权限约束的 StarRocks 查询")
+    def submit_sql(
+        request: SqlQueryRequest, build_id: UUID, authorization: str | None = Header(default=None),
+    ) -> TabularResult:
+        require_credential(authorization)
+        return service.submit_sql(build_id, request)
 
     @routes.post(strings.ROUTE_AVAILABLE_DIMENSIONS, response_model=AvailableDimensionsView,
                  summary="发现指标组合的可用维度")
@@ -51,9 +65,7 @@ def router(service: QueryService, service_token: str | None) -> APIRouter:
         """
         # 策略只能由持有服务凭据的平台提供，并且必须对应 URL 指定的构建。
         if isinstance(request, MetricQueryEnvelope):
-            expected = BEARER_PREFIX + (service_token or "")
-            if not service_token or not compare_digest((authorization or "").encode(), expected.encode()):
-                raise ServiceError(CREDENTIAL_REQUIRED, "service credential required", 401)
+            require_credential(authorization)
             if request.policy.build_id != build_id:
                 raise ServiceError(strings.INVALID_REQUEST, "policy build mismatch", 422)
             return service.submit(build_id, request.query, request.policy)

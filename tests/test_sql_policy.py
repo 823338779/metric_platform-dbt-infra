@@ -118,6 +118,31 @@ def test_count_star_uses_no_business_column_when_all_denied():
         secure("SELECT amount FROM default_catalog.Market.orders")
 
 
+@pytest.mark.parametrize("sql,allowed,expected", [
+    ("SELECT amount FROM orders", [], "DATASET_ACCESS_DENIED"),
+    ("SELECT a.amount FROM orders a JOIN daily b ON a.amount=b.amount", [ORDERS], "DATASET_ACCESS_DENIED"),
+    ("SELECT amount FROM (SELECT amount FROM daily) d", [ORDERS], "DATASET_ACCESS_DENIED"),
+    ("WITH d AS (SELECT amount FROM daily) SELECT amount FROM d", [ORDERS], "DATASET_ACCESS_DENIED"),
+    ("SELECT amount FROM orders UNION ALL SELECT amount FROM daily", [ORDERS], "DATASET_ACCESS_DENIED"),
+    ("SELECT 1", [ORDERS], "DATASET_POLICY_UNVERIFIABLE"),
+    ("SELECT amount FROM missing", [ORDERS], "DATASET_POLICY_UNVERIFIABLE"),
+])
+def test_raw_sql_empty_policy_still_checks_all_reads_before_connect(monkeypatch, sql, allowed, expected):
+    from uuid import uuid4
+
+    from dbt_metricflow_service.adapters.starrocks import query_sql
+    from dbt_metricflow_service.models.queries import SqlQueryRequest
+
+    target = SimpleNamespace(connection=SimpleNamespace(type="starrocks"), catalog="default_catalog",
+                             schema_name="market")
+    request = SqlQueryRequest(sql=sql, allowedDatasetNodeIds=allowed,
+                              policy={"buildId": uuid4(), "rowRules": [], "columnRules": []})
+    monkeypatch.setattr("mysql.connector.connect", lambda **kwargs: pytest.fail("opened warehouse connection"))
+    with pytest.raises(ServiceError) as caught:
+        query_sql(request, CATALOG, target, SimpleNamespace(user="user", password=""))
+    assert caught.value.error.code == expected
+
+
 @pytest.mark.parametrize("mode", ["denied", "parse", "generate", "missed_read", "alternate_execute", "dry_run"])
 def test_failure_never_acquires_warehouse_connection(monkeypatch, mode):
     from dbt_metricflow_service.adapters.starrocks import StarRocksSqlClient
