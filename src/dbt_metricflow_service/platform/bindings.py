@@ -14,9 +14,9 @@ from typing import Final
 import yaml
 
 from dbt_metricflow_service import constants as strings
-from dbt_metricflow_service.models.contracts import JsonObject
+from dbt_metricflow_service.models.contracts import SHA_REGEX, JsonObject
 
-from ..models.native import NativePackages, NativeProject
+from ..models.native import ROOT_PROJECT_FILES, NativePackages, NativeProject
 
 GIT_READ_FAILED_MESSAGE: Final[str] = 'Git 固定版本读取失败'
 GIT_OUTPUT_LIMIT_MESSAGE: Final[str] = 'Git 输出超限'
@@ -31,17 +31,9 @@ PROJECT_FILE_MISSING_MESSAGE: Final[str] = 'dbt_project.yml 缺失'
 PROJECT_DIGEST_MISMATCH_MESSAGE: Final[str] = 'dbt 项目摘要不匹配'
 
 PROJECT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-SHA_PATTERN = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
+SHA_PATTERN = SHA_REGEX
 DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
-ROOT_INPUTS = frozenset(
-    {
-        strings.DBT_PROJECT_FILE,
-        "packages.yml",
-        "package-lock.yml",
-        "dependencies.yml",
-        "selectors.yml",
-    }
-)
+ROOT_INPUTS = ROOT_PROJECT_FILES
 INPUT_DIRECTORIES = frozenset(
     {
         "models",

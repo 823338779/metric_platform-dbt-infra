@@ -30,7 +30,7 @@ def test_project_environment_excludes_service_credential(monkeypatch):
 
 def test_available_dimensions_reads_saved_manifest_each_request_without_workspace(monkeypatch, settings):
     calls = []
-    build = SimpleNamespace(build_id="build", output_set_id="saved-output")
+    build = SimpleNamespace(build_id="build", build_status="SUCCEEDED", output_set_id="saved-output")
 
     class Artifacts:
         def read_file(self, set_id, path):
@@ -234,3 +234,15 @@ def test_old_group_by_still_uses_old_native_parameters():
     assert calls[0].bound_group_by is None
     assert calls[0].output_column_order_mode is OutputColumnOrderMode.LEGACY_TYPE_GROUPED
     assert calls[0].limit == 4
+
+
+def test_incomplete_build_returns_409_catalog_not_ready(settings):
+    build = SimpleNamespace(
+        build_id="00000000-0000-0000-0000-000000000002",
+        build_status="RUNNING",
+        output_set_id=None,
+    )
+    executor = QueryExecutor(settings, object())
+    with pytest.raises(ServiceError) as caught:
+        executor.available_dimensions(build, ("revenue",))
+    assert (caught.value.status, caught.value.error.code) == (409, "CATALOG_NOT_READY")

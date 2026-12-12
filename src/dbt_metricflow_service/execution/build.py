@@ -10,7 +10,7 @@ import yaml
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.engines.dbt import DbtClient
 from dbt_metricflow_service.models.execution import SNAPSHOT_TARGET
-from dbt_metricflow_service.models.native import NativeProject
+from dbt_metricflow_service.models.native import load_dbt_project
 from dbt_metricflow_service.platform.manifest_capture import ManifestCapture
 from dbt_metricflow_service.platform.policy_catalog import capture_policy_catalog
 from dbt_metricflow_service.settings import Settings
@@ -116,7 +116,7 @@ class BuildExecutor:
 def _normalize_artifact_target(project: Path) -> None:
     # build 已按命令参数输出到 target；只同步执行副本，供封存和历史查询恢复。
     path = project / strings.DBT_PROJECT_FILE
-    configuration = NativeProject.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    configuration = load_dbt_project(project)
     configuration.target_path = strings.TARGET_DIRECTORY
     path.write_text(yaml.safe_dump(configuration.native_details(), sort_keys=False), encoding="utf-8")
 

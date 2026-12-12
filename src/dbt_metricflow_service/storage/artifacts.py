@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.execution.artifacts import _is_link
-from dbt_metricflow_service.models.native import NativePackages, NativeProject
+from dbt_metricflow_service.models.native import ROOT_PROJECT_FILES, NativePackages, NativeProject
 from dbt_metricflow_service.storage.entities import (
     ArtifactFile,
     ArtifactSet,
@@ -76,9 +76,7 @@ UTF8 = "utf-8"
 DEFAULT_MEDIA_TYPE = "application/octet-stream"
 PROJECT_FILE = strings.DBT_PROJECT_FILE
 TARGET_DIRECTORY = strings.TARGET_DIRECTORY
-ROOT_FILES = frozenset(
-    {PROJECT_FILE, "packages.yml", "dependencies.yml", "package-lock.yml", "selectors.yml"}
-)
+ROOT_FILES = ROOT_PROJECT_FILES
 EXCLUDED_PARTS = frozenset(
     {
         ".git",

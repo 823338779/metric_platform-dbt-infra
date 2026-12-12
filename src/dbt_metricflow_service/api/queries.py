@@ -7,7 +7,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Header
 
-from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.application.queries import QueryService
 
 from ..application.errors import ServiceError
@@ -63,11 +62,9 @@ def router(service: QueryService, service_token: str | None) -> APIRouter:
 
         表格结果包含 `columns`、`rows` 和截断标志 `resultTruncated`。指标查询的时间范围按构建业务时区解释。
         """
-        # 策略只能由持有服务凭据的平台提供，并且必须对应 URL 指定的构建。
+        # 策略只能由持有服务凭据的平台提供；build_id 一致性由应用层统一校验。
         if isinstance(request, MetricQueryEnvelope):
             require_credential(authorization)
-            if request.policy.build_id != build_id:
-                raise ServiceError(strings.INVALID_REQUEST, "policy build mismatch", 422)
             return service.submit(build_id, request.query, request.policy)
         return service.submit(build_id, request)
 

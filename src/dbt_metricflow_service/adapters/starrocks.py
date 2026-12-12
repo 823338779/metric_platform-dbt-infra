@@ -76,8 +76,6 @@ def _policy_cursor(
 
 def query_sql(request: SqlQueryRequest, catalog: dict[str, PolicyRelation], target: ExecutionSnapshot,
               credential: ExecutionCredential) -> DataQueryResult:
-    if target.connection.type != STARROCKS_ADAPTER:
-        raise unverifiable()
     checked = analyze_business_sql(
         request.sql, catalog, request.policy, default_catalog=target.catalog, default_schema=target.schema_name,
         allowed_node_ids=set(request.allowed_dataset_node_ids),

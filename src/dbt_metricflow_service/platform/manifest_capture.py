@@ -9,12 +9,11 @@ from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-import yaml
 from dbt.artifacts.resources.v1.config import list_str
 from dbt_common.utils.encoding import JSONEncoder
 
 from dbt_metricflow_service import constants as strings
-from dbt_metricflow_service.models.native import NativeProject
+from dbt_metricflow_service.models.native import load_dbt_project
 from dbt_metricflow_service.platform.policy_catalog import POLICY_FORMAT, POLICY_PATH
 from dbt_metricflow_service.storage.records import ArtifactMetadata
 
@@ -121,7 +120,7 @@ class ManifestCapture:
     ) -> str:
         """将内存快照和工程作为同一产物集合保存，不读取磁盘 Manifest。"""
         content = self.content
-        config = NativeProject.model_validate(yaml.safe_load((project / strings.DBT_PROJECT_FILE).read_bytes()))
+        config = load_dbt_project(project)
         target = config.target_path or strings.TARGET_DIRECTORY
         path = f"{target}/manifest.json"
         # 两份内存产物和格式标记在同一事务封存，仓库同名文件无法覆盖实际列目录。

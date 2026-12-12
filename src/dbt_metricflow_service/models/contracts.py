@@ -9,6 +9,7 @@ from pydantic.alias_generators import to_camel
 INVALID_BRANCH_NAME_MESSAGE: Final[str] = 'branchName must be a short Git branch name'
 
 SHA_PATTERN = r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$"
+SHA_REGEX: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 REF_PREFIX = "refs/"
 MAIN_BRANCH = "main"
 INVALID_REF = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")

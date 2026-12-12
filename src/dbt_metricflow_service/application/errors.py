@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from .. import constants as strings
 from ..models.service import ErrorView
+
+if TYPE_CHECKING:
+    from ..storage.records import StoredBuild
 
 
 class ServiceError(Exception):
@@ -22,3 +28,16 @@ class ServiceError(Exception):
         # 结构化错误仅包含可公开信息，不包裹驱动异常文本。
         self.status = status
         self.error = ErrorView(code=code, message=message, retryable=retryable, phase=phase, build_id=build_id)
+
+
+def require_build_output(build: StoredBuild) -> str:
+    """统一校验构建是否已成功且封存产物仍可用。"""
+    if build.build_status != strings.SUCCEEDED:
+        raise ServiceError(
+            strings.CATALOG_NOT_READY, "complete catalog is not available", 409, build_id=build.build_id,
+        )
+    if not build.output_set_id:
+        raise ServiceError(
+            strings.ARTIFACT_UNAVAILABLE, "sealed build output has been retired", 410, build_id=build.build_id,
+        )
+    return build.output_set_id

@@ -12,8 +12,7 @@ from metricflow_semantics.errors.error_classes import DimensionValueMappingError
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.adapters.starrocks import query_sql
 
-from ..application.catalog import RETIRED_OUTPUT_MESSAGE
-from ..application.errors import ServiceError
+from ..application.errors import ServiceError, require_build_output
 from ..application.query_bindings import resolve_query_bindings
 from ..application.query_plan import compile_query, resolve_dimensions
 from ..engines import InvalidDimensionsRequest
@@ -28,7 +27,6 @@ from ..models.queries import (
     DimensionValuesRequest,
     MetricQueryRequest,
     PreviewRequest,
-    QueryMode,
     QueryRequest,
     SqlQueryRequest,
 )
@@ -43,24 +41,12 @@ from .environment import build_engine_environment
 from .workspace import materialized_workspace
 
 
-def _output_set(build: StoredBuild) -> str:
-    # 每次读取任务最新持久引用，清理后的查询在进入引擎前返回明确的产物错误。
-    if not build.output_set_id:
-        if build.build_status == strings.SUCCEEDED:
-            raise ServiceError(strings.ARTIFACT_UNAVAILABLE, RETIRED_OUTPUT_MESSAGE, 410, build_id=build.build_id)
-        raise ServiceError(strings.ARTIFACT_UNAVAILABLE, "sealed build output is unavailable", 503,
-                           build_id=build.build_id)
-    return build.output_set_id
-
-
 class QueryExecutor:
     def __init__(self, settings: Settings, artifacts: ArtifactStore) -> None:
         self.settings = settings
         self.artifacts = artifacts
 
     def execute_sql(self, build: StoredBuild, request: SqlQueryRequest) -> DataQueryResult:
-        if str(request.policy.build_id) != build.build_id:
-            raise ServiceError(strings.INVALID_REQUEST, "policy build mismatch", 422)
         target = build.config_snapshot
         try:
             validate_execution_target(target, self.settings)
@@ -72,7 +58,7 @@ class QueryExecutor:
         if credential is None:
             raise ServiceError(strings.CREDENTIAL_UNAVAILABLE, "execution credential unavailable", 503)
         try:
-            catalog = read_policy_catalog(self.artifacts, _output_set(build))
+            catalog = read_policy_catalog(self.artifacts, require_build_output(build))
         except (ValueError, KeyError):
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, "sealed policy catalog unavailable", 503) from None
         with private_query_logs():
@@ -82,7 +68,7 @@ class QueryExecutor:
         def invoke() -> DimensionQueryResult:
             try:
                 # 每次请求直接读取该构建封存的 Manifest，不还原工程或生成 profile。
-                manifest = ManifestCapture.read(self.artifacts, _output_set(build))
+                manifest = ManifestCapture.read(self.artifacts, require_build_output(build))
                 return MetricFlowClient(manifest).available_dimensions(metrics)
             except ServiceError:
                 raise
@@ -96,9 +82,6 @@ class QueryExecutor:
 
     def execute_query(self, build: StoredBuild, request: QueryRequest,
                       policy: DatasetPolicyContext | None = None) -> DataQueryResult:
-        if request.mode == QueryMode.QUERY and (policy is None or str(policy.build_id) != str(build.build_id)):
-            raise ServiceError(strings.INVALID_REQUEST, "metric query requires build-bound policy", 422)
-
         def invoke() -> DataQueryResult:
             with self._engine_context(build) as (manifest, project, profiles):
                 if isinstance(request, PreviewRequest):
@@ -107,7 +90,7 @@ class QueryExecutor:
                     )
                 # 仅受管指标查询读取固定构建的物理字段证据，空策略可使用历史构建。
                 if policy is not None:
-                    inventory = (read_policy_catalog(self.artifacts, _output_set(build))
+                    inventory = (read_policy_catalog(self.artifacts, require_build_output(build))
                                  if policy.row_rules or policy.column_rules else {})
                     client = MetricFlowClient(manifest, project=project, profiles=profiles,
                                               policy=policy, policy_catalog=inventory)
@@ -143,7 +126,7 @@ class QueryExecutor:
     def _engine_context(self, build: StoredBuild, manifest: bytes | None = None) -> Iterator[tuple[bytes, Path, Path]]:
         try:
             with materialized_workspace(
-                self.artifacts, _output_set(build), self.settings.temp_root, str(uuid4()), str(uuid4()),
+                self.artifacts, require_build_output(build), self.settings.temp_root, str(uuid4()), str(uuid4()),
             ) as project:
                 with materialized_profile(build.config_snapshot, self.settings.temp_root,
                                           self.settings, project) as profiles:

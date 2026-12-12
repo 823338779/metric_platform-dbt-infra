@@ -20,7 +20,7 @@ from dbt_metricflow_service.storage.paging import page, write_cursor
 from dbt_metricflow_service.storage.records import StoredBuild
 
 from .catalog_index import CatalogIndexCache
-from .errors import ServiceError
+from .errors import ServiceError, require_build_output
 from .results import check_result_size
 
 INCOMPLETE_CATALOG_MESSAGE: Final = "complete catalog is not available"
@@ -57,18 +57,10 @@ class CatalogService:
             raise ServiceError(strings.BUILD_NOT_FOUND, "build does not exist", 404)
         return build
 
-    @staticmethod
-    def _output(build: StoredBuild) -> str:
-        if build.build_status != strings.SUCCEEDED:
-            raise ServiceError(strings.CATALOG_NOT_READY, INCOMPLETE_CATALOG_MESSAGE, 409)
-        if not build.output_set_id:
-            raise ServiceError(strings.ARTIFACT_UNAVAILABLE, RETIRED_OUTPUT_MESSAGE, 410, build_id=build.build_id)
-        return build.output_set_id
-
     def read_build(self, build: StoredBuild) -> bytes:
         """存储层负责解压和摘要校验，JSON 字段与封存内容保持一致。"""
         try:
-            manifest = ManifestCapture.read(self.artifacts, self._output(build))
+            manifest = ManifestCapture.read(self.artifacts, require_build_output(build))
         except (ValueError, KeyError) as error:
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, UNREADABLE_CATALOG_MESSAGE, 503) from error
         return manifest
@@ -86,7 +78,7 @@ class CatalogService:
             raise ServiceError(strings.INVALID_REQUEST, "unsupported resource type")
         # 热缓存也必须读取当前构建状态，回收后的构建不能通过旧缓存访问。
         build = self._build(build_id)
-        output = self._output(build)
+        output = require_build_output(build)
         try:
             index = self._indexes.get((str(build_id), output), lambda: self.read_build(build))
         except (ValueError, KeyError, TypeError, AttributeError) as error:
@@ -137,7 +129,7 @@ class CatalogService:
             source = ResourceSourceView(path=path, content=content)
         # 物理字段权限只接受同一已封存集合的服务端清单，不使用节点声明的列定义。
         try:
-            relation = read_policy_catalog(self.artifacts, self._output(build)).get(resource_id)
+            relation = read_policy_catalog(self.artifacts, require_build_output(build)).get(resource_id)
         except (ValueError, KeyError) as error:
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, UNREADABLE_CATALOG_MESSAGE, 503) from error
         return ResourceView(build_id=build_id, resource_id=resource_id, resource=resource, source=source,
