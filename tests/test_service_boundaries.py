@@ -33,4 +33,4 @@ def test_build_failure_diagnostic_does_not_invent_another_job(monkeypatch):
     assert "engine failed" in detail.stdout
     assert detail.stderr == "ValueError"
     assert detail.exit_code == 2
-    assert not {"id", "submitted_at", "status"}.intersection(detail.model_fields_set)
+    assert not {"id", "submitted_at", "status"}.intersection(type(detail).model_fields)

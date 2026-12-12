@@ -2,15 +2,12 @@
 
 from datetime import datetime
 from pathlib import Path
-from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from dbt_metricflow_service import constants as strings
 
-from ..execution.models import JobStatus
 from ..models.builds import BuildRequest
-from ..models.contracts import Contract
 from ..models.execution import ExecutionSnapshot
 
 
@@ -20,18 +17,6 @@ class StoredRecord(BaseModel):
     model_config = ConfigDict(extra=strings.EXTRA_FORBID, from_attributes=True)
 
 
-class ValidationCheck(Contract):
-    name: str
-    status: str
-    message: str | None
-
-
-class ValidationSummary(Contract):
-    phase: str
-    checks: list[ValidationCheck]
-    truncated: bool
-
-
 class JobErrorDetail(StoredRecord):
     """脱敏执行诊断，保持引擎记录原有的 JSON 字段名称。"""
 
@@ -39,11 +24,7 @@ class JobErrorDetail(StoredRecord):
     message: str | None = None
     type: str | None = None
     external_outcome_unknown: bool | None = Field(default=None, alias=strings.EXTERNAL_OUTCOME_UNKNOWN_ALIAS)
-    validation_summary: ValidationSummary | None = Field(default=None, alias=strings.VALIDATION_SUMMARY_FIELD)
-    id: UUID | None = None
     project: str | None = None
-    status: JobStatus | None = None
-    submitted_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
     exit_code: int | None = None

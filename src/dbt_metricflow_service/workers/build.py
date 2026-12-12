@@ -134,7 +134,9 @@ class Worker:
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
 
-    async def _fail(self, job: LeasedBuild, code: str, *, detail: JobErrorDetail | None=None, stopped: bool=True) -> None:
+    async def _fail(
+        self, job: LeasedBuild, code: str, *, detail: JobErrorDetail | None = None, stopped: bool = True,
+    ) -> None:
         try:
             await asyncio.to_thread(
                 self.jobs.fail, job.build_id, job.lease_token, code, detail, stopped=stopped,
