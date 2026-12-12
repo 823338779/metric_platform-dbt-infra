@@ -265,11 +265,9 @@ def test_metricflow_bound_dimension_and_filter_denial(warehouse):
         assert failure.value.error.code == "COLUMN_ACCESS_DENIED"
 
 
-def test_changed_row_column_type_cannot_use_warehouse_coercion(warehouse):
-    # 历史证据认为门店为 INT，现表为 VARCHAR；数据库本可把字符串门店隐式转为整数。
-    project, manifest, catalog, schema = warehouse
-    historical = {**catalog, ORDERS: {**catalog[ORDERS], "columns": {**catalog[ORDERS]["columns"], "status": "INT"}}}
-    client = client_for((project, manifest, historical, schema), [101])
+def test_row_rule_type_mismatch_rejected_against_sealed_catalog(warehouse):
+    # 规则列类型与构建封存的 policy_catalog 不一致时，在分析阶段直接拒绝，不发起仓库查询。
+    client = client_for(warehouse, [101])
     with pytest.raises(ServiceError) as rejected:
         client.query(CompiledQuery(mode=QueryMode.QUERY, metrics=["revenue"]))
     assert rejected.value.error.code == "DATASET_POLICY_UNVERIFIABLE"
@@ -302,19 +300,19 @@ def test_empty_policy_does_not_publish_business_sql_to_dbt_events(warehouse, cap
         manager.callbacks.remove(events.append)
 
 
-def test_row_type_is_checked_in_prepared_statement(warehouse):
+def test_prepared_statement_omits_information_schema_assert(warehouse):
     from dbt_metricflow_service.engines.sql_policy import analyze_business_sql, apply_row_rules
 
-    # 模拟预检后、语句执行前的一次类型切换：即使跳过预检，库内也必须拒绝隐式数值比较。
     project, manifest, catalog, schema = warehouse
-    historic = {**catalog, ORDERS: {**catalog[ORDERS], "columns": {**catalog[ORDERS]["columns"], "status": "int"}}}
-    client = client_for((project, manifest, historic, schema), [101])
+    client = client_for(warehouse, ["101"])
     policy = client._policy
     sql = f"SELECT amount FROM default_catalog.{schema}.orders"
-    statement = apply_row_rules(analyze_business_sql(sql, historic, policy), policy)
+    statement = apply_row_rules(analyze_business_sql(sql, catalog, policy), policy)
+    assert "ASSERT_TRUE" not in statement.sql.upper()
+    assert "information_schema" not in statement.sql.lower()
     config = yaml.safe_load((project / "profiles.yml").read_text(encoding="utf-8"))["execution"]["outputs"]["test"]
     with mysql.connector.connect(host=config["host"], port=config["port"], user=config["username"],
                                  password=config["password"]) as connection:
-        with connection.cursor(prepared=True) as cursor, pytest.raises(mysql.connector.Error):
+        with connection.cursor(prepared=True) as cursor:
             cursor.execute(statement.sql, statement.parameters)
-            cursor.fetchall()
+            assert cursor.fetchall() == [(10,)]

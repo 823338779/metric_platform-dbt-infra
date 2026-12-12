@@ -66,3 +66,19 @@ def test_settings_env_override_relative_paths_and_repr_redaction(tmp_path, monke
     assert "secret-db-pass" not in rendered
     assert "secret-wh-pass" not in rendered
     assert "secret-bearer-token" not in rendered
+
+
+def test_settings_validation_error_hides_secrets(tmp_path, monkeypatch):
+    from pydantic import ValidationError
+
+    config = tmp_path / "service.yaml"
+    config.write_text(yaml.safe_dump({
+        "SERVICE_DATABASE_URL": "postgresql://u:secret-db-pass@localhost/db",
+    }), encoding="utf-8")
+    monkeypatch.setenv("SERVICE_PORT", "99999")
+    monkeypatch.setenv("DBT_SERVICE_TOKEN", "tok123")
+    with pytest.raises(ValidationError) as caught:
+        Settings.from_file(config)
+    message = str(caught.value)
+    assert "tok123" not in message
+    assert "secret-db-pass" not in message

@@ -140,16 +140,22 @@ async def test_cancellation_waits_for_engine_thread_before_unlocking():
 
 
 def test_workspace_damage_is_a_service_error_without_private_details(monkeypatch, settings):
+    called = []
+
     @contextmanager
     def broken_workspace(*args):
+        called.append(True)
         raise ValueError("private database path")
         yield
 
     monkeypatch.setattr("dbt_metricflow_service.execution.query.materialized_workspace", broken_workspace)
-    build = SimpleNamespace(build_id="00000000-0000-0000-0000-000000000001", output_set_id=None)
+    build = SimpleNamespace(
+        build_id="00000000-0000-0000-0000-000000000001", build_status="SUCCEEDED", output_set_id="sealed",
+    )
     executor = QueryExecutor(settings, object())
     with pytest.raises(ServiceError) as caught:
         executor.execute_query(build, TypeAdapter(QueryRequest).validate_python({"mode": "PREVIEW", "selector": "x"}))
+    assert called == [True]
     assert caught.value.status == 503
     assert "private" not in caught.value.error.model_dump_json()
     assert not ENGINE_LOCK.locked()
@@ -236,13 +242,49 @@ def test_old_group_by_still_uses_old_native_parameters():
     assert calls[0].limit == 4
 
 
-def test_incomplete_build_returns_409_catalog_not_ready(settings):
+@pytest.mark.parametrize("status", ["QUEUED", "RUNNING", "FAILED"])
+def test_incomplete_build_returns_409_catalog_not_ready(settings, status):
+    from uuid import UUID
+
+    from dbt_metricflow_service.application.builds import BuildService
+    from dbt_metricflow_service.application.queries import QueryService
+    from dbt_metricflow_service.models.queries import SqlQueryRequest
+
+    build_id = "00000000-0000-0000-0000-000000000002"
     build = SimpleNamespace(
-        build_id="00000000-0000-0000-0000-000000000002",
-        build_status="RUNNING",
+        build_id=build_id,
+        build_status=status,
         output_set_id=None,
+        branch_name="main",
+        repository="https://example.com/repo.git",
+        environment=build_id,
+        config_snapshot=SimpleNamespace(
+            connection=SimpleNamespace(type="duckdb", instance_id="missing", host="localhost", port=9030),
+            credential_ref="missing",
+            business_timezone="UTC",
+        ),
     )
     executor = QueryExecutor(settings, object())
+    sql_request = SqlQueryRequest(
+        sql="SELECT 1",
+        allowedDatasetNodeIds=["model.orders"],
+        policy={"buildId": build_id, "rowRules": [], "columnRules": []},
+    )
+    preview_request = TypeAdapter(QueryRequest).validate_python({"mode": "PREVIEW", "selector": "orders"})
+    for call in (
+        lambda: executor.available_dimensions(build, ("revenue",)),
+        lambda: executor.execute_query(build, preview_request),
+        lambda: executor.execute_sql(build, sql_request),
+    ):
+        with pytest.raises(ServiceError) as caught:
+            call()
+        assert (caught.value.status, caught.value.error.code) == (409, "CATALOG_NOT_READY")
+
+    builds = BuildService(
+        SimpleNamespace(get=lambda _: build, db=None), "toolchain", settings,
+        deployments=SimpleNamespace(current=lambda _: None), logs=SimpleNamespace(),
+    )
+    service = QueryService(builds, executor, 1024)
     with pytest.raises(ServiceError) as caught:
-        executor.available_dimensions(build, ("revenue",))
+        service.submit_sql(UUID(build_id), sql_request)
     assert (caught.value.status, caught.value.error.code) == (409, "CATALOG_NOT_READY")

@@ -19,7 +19,7 @@ from ..models.service import ErrorView
 from ..storage.deployments import DeploymentStore
 from ..storage.execution_logs import ExecutionLogStore
 from .deployments import attempt_view
-from .errors import ServiceError
+from .errors import ServiceError, require_build_output
 
 INCOMPLETE_EXECUTION_MESSAGE: Final = "engine execution did not complete"
 MISSING_BUILD_MESSAGE: Final = "build does not exist"
@@ -82,7 +82,8 @@ class BuildService:
 
     def load_active(self, build_id: UUID) -> StoredBuild:
         build = self.load(build_id)
-        if build.branch_name and build.build_status == BuildStatus.SUCCEEDED:
+        require_build_output(build)
+        if build.branch_name:
             key = DeploymentKey(repository=build.repository, environment=build.environment,
                                 branch_name=build.branch_name)
             target = self.deployments.current(key)

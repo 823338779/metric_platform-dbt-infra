@@ -46,6 +46,7 @@ class QueryExecutor:
         self.artifacts = artifacts
 
     def execute_sql(self, build: StoredBuild, request: SqlQueryRequest) -> DataQueryResult:
+        output_set_id = require_build_output(build)
         target = build.config_snapshot
         try:
             validate_execution_target(target, self.settings)
@@ -57,17 +58,19 @@ class QueryExecutor:
         if credential is None:
             raise ServiceError(strings.CREDENTIAL_UNAVAILABLE, "execution credential unavailable", 503)
         try:
-            catalog = read_policy_catalog(self.artifacts, require_build_output(build))
+            catalog = read_policy_catalog(self.artifacts, output_set_id)
         except (ValueError, KeyError):
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, "sealed policy catalog unavailable", 503) from None
         with private_query_logs():
             return query_sql(request, catalog, target, credential)
 
     def available_dimensions(self, build: StoredBuild, metrics: tuple[str, ...]) -> DimensionQueryResult:
+        output_set_id = require_build_output(build)
+
         def invoke() -> DimensionQueryResult:
             try:
                 # 每次请求直接读取该构建封存的 Manifest，不还原工程或生成 profile。
-                manifest = ManifestCapture.read(self.artifacts, require_build_output(build))
+                manifest = ManifestCapture.read(self.artifacts, output_set_id)
                 return MetricFlowClient(manifest).available_dimensions(metrics)
             except ServiceError:
                 raise
@@ -123,9 +126,10 @@ class QueryExecutor:
 
     @contextmanager
     def _engine_context(self, build: StoredBuild, manifest: bytes | None = None) -> Iterator[tuple[bytes, Path, Path]]:
+        output_set_id = require_build_output(build)
         try:
             with materialized_workspace(
-                self.artifacts, require_build_output(build), self.settings.temp_root, str(uuid4()), str(uuid4()),
+                self.artifacts, output_set_id, self.settings.temp_root, str(uuid4()), str(uuid4()),
             ) as project:
                 with materialized_profile(build.config_snapshot, self.settings.temp_root,
                                           self.settings, project) as profiles:
@@ -136,7 +140,7 @@ class QueryExecutor:
                     try:
                         with engine_environment(environment, output):
                             content = manifest if manifest is not None else ManifestCapture.read(
-                                self.artifacts, build.output_set_id,
+                                self.artifacts, output_set_id,
                             )
                             yield content, project, profiles
                     finally:

@@ -65,7 +65,7 @@ def _materialize_profiles(profiles: DbtProfiles, temp_root: Path) -> Path:
 class Settings(BaseModel):
     """Runtime paths and resource limits for one service process."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     profiles_dir: Path
     max_output_bytes: int
