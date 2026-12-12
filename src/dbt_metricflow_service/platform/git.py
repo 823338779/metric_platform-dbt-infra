@@ -181,7 +181,8 @@ def _resolve_revision(
             for relative, (mode, blob) in entries.items():
                 target = destination.joinpath(*relative.split("/"))
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(_git(cache, "cat-file", "-p", blob))
+                with target.open("xb") as stream:
+                    stream.write(_git(cache, "cat-file", "-p", blob))
                 if mode == "100755":
                     target.chmod(0o755)
             return destination, digest.hexdigest()

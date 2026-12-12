@@ -27,10 +27,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 0.25
-INPUT_LOST = strings.INPUT_LOST
-WORKER_FAILED = strings.WORKER_FAILED
 FAILURE_LOG: Final[str] = "Runtime worker operation failed: %s"
-EXTERNAL_OUTCOME_UNKNOWN = "externalOutcomeUnknown"
 
 
 class Worker:
@@ -129,7 +126,7 @@ class Worker:
         except Exception as error:
             # 不保存任意异常文本，其中可能含凭据或临时输入。
             external = await asyncio.to_thread(self.jobs.external_started, job.attempt_id)
-            await self._fail(job, WORKER_FAILED,
+            await self._fail(job, strings.WORKER_FAILED,
                              detail=JobErrorDetail(type=type(error).__name__, external_outcome_unknown=external),
                              stopped=not external)
             logger.warning(FAILURE_LOG, type(error).__name__)

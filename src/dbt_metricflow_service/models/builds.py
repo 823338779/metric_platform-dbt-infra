@@ -8,8 +8,7 @@ from typing import Final
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, field_validator
-from pydantic.alias_generators import to_camel
+from pydantic import Field, field_validator
 
 from dbt_metricflow_service import constants as strings
 
@@ -85,8 +84,6 @@ class BuildView(Contract):
 
 class ExecutionLogView(Contract):
     """前端展示的一条 dbt 详细日志；消息必须作为文本渲染。"""
-
-    model_config = ConfigDict(extra="ignore", populate_by_name=True, alias_generator=to_camel, from_attributes=True)
 
     log_id: str = Field(description="日志唯一标识，以十进制字符串返回，避免 JavaScript 整数精度丢失")
     job_id: UUID = Field(description="所属任务标识")

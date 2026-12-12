@@ -23,7 +23,6 @@ INVALID_DBT_PROFILE_NAME_MESSAGE: Final[str] = 'invalid dbt profile name'
 UTF8 = "utf-8"
 STARROCKS, POSTGRES, DUCKDB = strings.STARROCKS_ADAPTER, strings.POSTGRES_ADAPTER, strings.DUCKDB_ADAPTER
 PROFILES_FILE, PROJECT_FILE = strings.DBT_PROFILES_FILE, strings.DBT_PROJECT_FILE
-CREDENTIAL_UNAVAILABLE = strings.CREDENTIAL_UNAVAILABLE
 PROFILE_PATTERN = re.compile("[A-Za-z_][A-Za-z0-9_]*\\Z")
 # 将当前 profile 的凭据传给日志脱敏边界，不依赖进程环境变量。
 PROFILE_SECRETS: ContextVar[tuple[str, ...]] = ContextVar("profile_secrets", default=())
@@ -70,7 +69,7 @@ def materialized_profile(
     else:
         credential = settings.execution_credentials.get(snapshot.credential_ref)
         if credential is None:
-            raise ExecutionConfigurationError(CREDENTIAL_UNAVAILABLE)
+            raise ExecutionConfigurationError(strings.CREDENTIAL_UNAVAILABLE)
         user = credential.user
         password = credential.password
         secrets = tuple(value for value in (user, password) if value)

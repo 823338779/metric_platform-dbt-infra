@@ -13,7 +13,6 @@ from dbt_metricflow_service.models.contracts import JsonObject
 StringUUID = Annotated[str, mapped_column(UUID(as_uuid=False))]
 BigInt = Annotated[int, mapped_column(BigInteger)]
 JsonDocument = Annotated[JsonObject, mapped_column(JSONB(none_as_null=True))]
-EXECUTION_LOG_TABLE = "runtime_execution_log"
 
 
 class Base(DeclarativeBase):
@@ -55,7 +54,7 @@ class RuntimeAttempt(Base):
 class RuntimeExecutionLog(Base):
     """runtime_execution_log 保存脱敏后的 dbt 详细事件，与阶段记录独立。"""
 
-    __tablename__ = EXECUTION_LOG_TABLE
+    __tablename__ = "runtime_execution_log"
 
     log_id: Mapped[BigInt] = mapped_column(
         primary_key=True, server_default=text("nextval('runtime_execution_log_log_id_seq'::regclass)"),

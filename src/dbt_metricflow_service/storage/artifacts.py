@@ -29,7 +29,6 @@ from dbt_metricflow_service.storage.entities import (
 from dbt_metricflow_service.storage.postgres import Database
 from dbt_metricflow_service.storage.records import ArtifactMetadata
 
-ARTIFACT_CASE_COLLISION_MESSAGE: Final = "artifact paths have a case collision"
 ARTIFACT_CHANGED_MESSAGE: Final = "artifact file changed during capture"
 ARTIFACT_CHECKSUM_MESSAGE: Final = "artifact checksum or size mismatch"
 ARTIFACT_EXCLUDED_LINK_MESSAGE: Final = "artifact symlink refers to an excluded file"
@@ -50,27 +49,21 @@ LINKED_PROJECT_CONFIG_MESSAGE: Final = "dbt project configuration cannot be link
 MISSING_ARTIFACT_FILE_MESSAGE: Final = "artifact file does not exist"
 NONEMPTY_ARTIFACT_DESTINATION_MESSAGE: Final = "artifact destination must be an empty directory"
 RELATIVE_ARTIFACT_PATH_MESSAGE: Final = "artifact path must be a relative POSIX path"
-RESERVED_ARTIFACT_PATH_MESSAGE: Final = "artifact path contains a reserved device name"
 UNSAFE_ARTIFACT_PATH_MESSAGE: Final = "artifact path contains unsafe segments"
 UNSEALABLE_ARTIFACT_SET_MESSAGE: Final = "artifact set cannot be sealed"
-UNSEALED_ARTIFACT_FILE_MESSAGE: Final = "only SEALED artifact files can be read"
-UNSEALED_ARTIFACT_SET_MESSAGE: Final = "only SEALED artifact sets can be materialized"
+UNSEALED_ARTIFACT_FILE_MESSAGE: Final = "only strings.SEALED artifact files can be read"
+UNSEALED_ARTIFACT_SET_MESSAGE: Final = "only strings.SEALED artifact sets can be materialized"
 UNSUPPORTED_ARTIFACT_CODEC_MESSAGE: Final = "artifact codec is unsupported"
 UNSUPPORTED_ARTIFACT_KIND_MESSAGE: Final = "artifact kind is unsupported"
 
 # 快照边界限定数据库占用，以及还原时单文件解压的最大内存。
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_SET_BYTES = 256 * 1024 * 1024
-SOURCE = strings.SOURCE
 EXECUTION = strings.EXECUTION
-STAGING = strings.STAGING
-SEALED = strings.SEALED
 RAW = "raw"
 GZIP = "gzip"
 UTF8 = "utf-8"
 DEFAULT_MEDIA_TYPE = "application/octet-stream"
-PROJECT_FILE = strings.DBT_PROJECT_FILE
-TARGET_DIRECTORY = strings.TARGET_DIRECTORY
 ROOT_FILES = ROOT_PROJECT_FILES
 EXCLUDED_PARTS = frozenset(
     {
@@ -90,7 +83,6 @@ EXCLUDED_PARTS = frozenset(
 TARGET_FILES = frozenset({
     "manifest.json", "semantic_manifest.json", "catalog.json",
 })
-DELETING = strings.DELETING
 LIVE_ATTEMPT_STATES = (strings.EXECUTING, strings.EXPIRED_UNCONFIRMED)
 
 
@@ -99,7 +91,7 @@ class ArtifactProject(NativeProject):
 
     docs_paths: list[str] = Field(default_factory=list, alias="docs-paths")
     asset_paths: list[str] = Field(default_factory=list, alias="asset-paths")
-    target_path: str = Field(default=TARGET_DIRECTORY, alias="target-path")
+    target_path: str = Field(default=strings.TARGET_DIRECTORY, alias="target-path")
 
 
 def _is_link(path: Path) -> bool:
@@ -161,7 +153,7 @@ def _files(directory: Path, kind: str, max_file_bytes: int) -> list[tuple[str, P
     root = directory.resolve(strict=True)
     if _is_link(directory) or not root.is_dir():
         raise ValueError(INVALID_ARTIFACT_SOURCE_MESSAGE)
-    config_path = root / PROJECT_FILE
+    config_path = root / strings.DBT_PROJECT_FILE
     if _is_link(config_path):
         raise ValueError(LINKED_PROJECT_CONFIG_MESSAGE)
     if config_path.stat().st_size > max_file_bytes:
@@ -195,7 +187,7 @@ def _files(directory: Path, kind: str, max_file_bytes: int) -> list[tuple[str, P
             return
         if relative == log_path or relative.startswith(log_path + "/"):
             return
-        if kind == SOURCE and (relative == target or relative.startswith(target + "/")):
+        if kind == strings.SOURCE and (relative == target or relative.startswith(target + "/")):
             return
         resolved = path.resolve(strict=True)
         if not resolved.is_relative_to(root):
@@ -203,7 +195,8 @@ def _files(directory: Path, kind: str, max_file_bytes: int) -> list[tuple[str, P
         resolved_relative = resolved.relative_to(root).as_posix()
         if (any(part.casefold() in EXCLUDED_PARTS for part in resolved.relative_to(root).parts)
                 or resolved_relative == log_path or resolved_relative.startswith(log_path + "/")
-                or kind == SOURCE and (resolved_relative == target or resolved_relative.startswith(target + "/"))):
+                or (kind == strings.SOURCE
+                    and (resolved_relative == target or resolved_relative.startswith(target + "/")))):
             raise ValueError(ARTIFACT_EXCLUDED_LINK_MESSAGE)
         if resolved in ancestry:
             raise ValueError(ARTIFACT_LINK_CYCLE_MESSAGE)
@@ -257,9 +250,9 @@ class ArtifactStore:
             raise ValueError(INVALID_ARTIFACT_LIMITS_MESSAGE)
 
     def capture(self, project_id: str, directory: Path, *, producer_attempt_id: str | None = None,
-                kind: str = SOURCE, metadata: ArtifactMetadata | None = None,
+                kind: str = strings.SOURCE, metadata: ArtifactMetadata | None = None,
                 memory_files: dict[str, bytes] | None = None) -> str:
-        if kind not in {SOURCE, EXECUTION}:
+        if kind not in {strings.SOURCE, EXECUTION}:
             raise ValueError(UNSUPPORTED_ARTIFACT_KIND_MESSAGE)
         if memory_files and kind != EXECUTION:
             raise ValueError(UNSUPPORTED_ARTIFACT_KIND_MESSAGE)
@@ -289,7 +282,7 @@ class ArtifactStore:
                 project_id=project_id,
                 producer_attempt_id=producer_attempt_id,
                 kind=kind,
-                state=STAGING,
+                state=strings.STAGING,
                 source_set_id=metadata.source_set_id,
                 source_commit_sha=metadata.source_commit_sha,
                 project_digest=metadata.project_digest,
@@ -334,14 +327,14 @@ class ArtifactStore:
     def seal(self, set_id: str, session: Session) -> None:
         # 调用方负责租约校验；同一事务锁定集合并核对完整内容后才能发布。
         row = session.get(ArtifactSet, set_id, with_for_update=True, populate_existing=True)
-        if row is None or row.state not in {STAGING, SEALED}:
+        if row is None or row.state not in {strings.STAGING, strings.SEALED}:
             raise ValueError(UNSEALABLE_ARTIFACT_SET_MESSAGE)
         files = list(session.scalars(
             select(ArtifactFile).where(ArtifactFile.set_id == set_id).order_by(ArtifactFile.relative_path)))
         self._validate(row, files)
-        if row.state == STAGING:
+        if row.state == strings.STAGING:
             session.execute(update(ArtifactSet).where(ArtifactSet.set_id == set_id)
-                               .values(state=SEALED, sealed_at=func.clock_timestamp()))
+                               .values(state=strings.SEALED, sealed_at=func.clock_timestamp()))
 
     def _validate(self, metadata: ArtifactSet, files: list[ArtifactFile]) -> None:
         _check_paths([row.relative_path for row in files])
@@ -358,7 +351,7 @@ class ArtifactStore:
         relative_path = _relative(relative_path).as_posix()
         with self.database.session() as session:
             metadata = session.get(ArtifactSet, set_id, with_for_update={"read": True})
-            if metadata is None or metadata.state != SEALED:
+            if metadata is None or metadata.state != strings.SEALED:
                 raise ValueError(UNSEALED_ARTIFACT_FILE_MESSAGE)
             # 先核对数据库记录里的格式，再读取仅该版本才可信的文件。
             if required_format is not None and metadata.format_version != required_format:
@@ -377,7 +370,7 @@ class ArtifactStore:
             raise ValueError(NONEMPTY_ARTIFACT_DESTINATION_MESSAGE)
         with self.database.session() as session:
             metadata = session.get(ArtifactSet, set_id, with_for_update={"read": True})
-            if metadata is None or metadata.state != SEALED:
+            if metadata is None or metadata.state != strings.SEALED:
                 raise ValueError(UNSEALED_ARTIFACT_SET_MESSAGE)
             files = list(session.scalars(
                 select(ArtifactFile).where(ArtifactFile.set_id == set_id).order_by(ArtifactFile.relative_path)))
@@ -414,7 +407,7 @@ class ArtifactStore:
         )
         if session.scalar(select(referenced)):
             return False
-        session.execute(update(ArtifactSet).where(ArtifactSet.set_id == set_id).values(state=DELETING))
+        session.execute(update(ArtifactSet).where(ArtifactSet.set_id == set_id).values(state=strings.DELETING))
         session.execute(delete(ArtifactFile).where(ArtifactFile.set_id == set_id))
         session.execute(delete(ArtifactSet).where(ArtifactSet.set_id == set_id))
         return True

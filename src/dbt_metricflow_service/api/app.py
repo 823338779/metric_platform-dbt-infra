@@ -27,7 +27,6 @@ from .errors import register_exception_handlers
 from .limits import RequestBodyLimitMiddleware
 
 POSTGRES_DATABASE_URL_REQUIRED: Final[str] = "SERVICE_DATABASE_URL is required; only PostgreSQL is supported"
-ENGINE_PREREQUISITES_UNAVAILABLE: Final[str] = "engine prerequisites are unavailable"
 SERVICE_TITLE: Final[str] = strings.SERVICE_TITLE
 
 

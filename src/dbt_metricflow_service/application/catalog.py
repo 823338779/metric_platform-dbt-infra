@@ -22,9 +22,7 @@ from dbt_metricflow_service.storage.records import StoredBuild
 from .catalog_index import CatalogIndexCache
 from .errors import ServiceError, check_result_size, require_build_output
 
-INCOMPLETE_CATALOG_MESSAGE: Final = "complete catalog is not available"
 RESOURCE_BUILD_CONFLICT_MESSAGE: Final = "resource does not belong to this build"
-RETIRED_OUTPUT_MESSAGE: Final = "sealed build output has been retired"
 UNAVAILABLE_SOURCE_MESSAGE: Final = "sealed source is unavailable"
 UNREADABLE_CATALOG_MESSAGE: Final = "sealed manifest cannot be read"
 

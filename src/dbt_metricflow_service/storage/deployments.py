@@ -26,17 +26,7 @@ INVALID_CURSOR_IDENTITY_MESSAGE: Final = "invalid cursor identity"
 INVALID_CURSOR_MESSAGE: Final = "invalid cursor"
 
 BUILD_KEY_PREFIX = "build:"
-SUCCEEDED = strings.SUCCEEDED
-PENDING = strings.PENDING
-WAITING_FOR_BUILD = strings.WAITING_FOR_BUILD
-CHECKING = strings.CHECKING
-DEPLOYED = strings.DEPLOYED
-STALE = strings.STALE
-NEWER_INTENT = strings.NEWER_INTENT
-TARGET_OR_BUILD_CHANGED = strings.TARGET_OR_BUILD_CHANGED
-MATCHED = strings.MATCHED
-MISSING = strings.MISSING
-TERMINAL = frozenset({DEPLOYED, STALE, strings.FAILED, strings.CANCELLED})
+TERMINAL = frozenset({strings.DEPLOYED, strings.STALE, strings.FAILED, strings.CANCELLED})
 MISSING_ACTIVE_DEPLOYMENT: Final = "environment has no successful active deployment with sealed output"
 
 
@@ -51,7 +41,7 @@ def _stale(session: Session, key: tuple[str, str, str]) -> None:
     session.execute(
         update(DeploymentAttempt)
         .where(*_natural(DeploymentAttempt, key), DeploymentAttempt.deployment_status.in_(PENDING_STATUSES))
-        .values(deployment_status=STALE, reason=NEWER_INTENT, version=DeploymentAttempt.version + 1)
+        .values(deployment_status=strings.STALE, reason=strings.NEWER_INTENT, version=DeploymentAttempt.version + 1)
     )
 
 
@@ -79,7 +69,7 @@ class DeploymentStore:
         target.desired_generation += 1
         target.version += 1
         session.flush()
-        # 新构建从 WAITING_FOR_BUILD 开始。此处只记录关联尝试，当前生效的 buildId 要等部署成功才切换。
+        # 新构建从 strings.WAITING_FOR_BUILD 开始。此处只记录关联尝试，当前生效的 buildId 要等部署成功才切换。
         attempt = DeploymentAttempt(
             repository=natural_key[0],
             environment=natural_key[1],
@@ -88,7 +78,7 @@ class DeploymentStore:
             build_id=build.build_id,
             caller=build.caller,
             idempotency_key=BUILD_KEY_PREFIX + build.build_id,
-            deployment_status=PENDING if build.build_status == SUCCEEDED else WAITING_FOR_BUILD,
+            deployment_status=strings.PENDING if build.build_status == strings.SUCCEEDED else strings.WAITING_FOR_BUILD,
             operation=strings.BUILD,
         )
         session.add(attempt)
@@ -140,7 +130,7 @@ class DeploymentStore:
             target.version += 1
             # 分支消失只使未完成意图过期；最后成功的环境版本仍可使用。
             session.flush()
-            if state == MISSING:
+            if state == strings.MISSING:
                 _stale(session, natural(key))
             return entity_record(target, StoredDeploymentTarget)
 
@@ -160,31 +150,31 @@ class DeploymentStore:
             if not attempt or attempt.deployment_status in TERMINAL:
                 return entity_record(attempt, StoredDeploymentAttempt)
             if target.desired_generation != generation:
-                status, reason = STALE, NEWER_INTENT
-            if status == DEPLOYED or reason == strings.SOURCE_HEAD_CHANGED:
+                status, reason = strings.STALE, strings.NEWER_INTENT
+            if status == strings.DEPLOYED or reason == strings.SOURCE_HEAD_CHANGED:
                 if (target.version != expected_version or target.observed_head_sha != head
-                        or target.source_state in {strings.UNKNOWN, MISSING}):
+                        or target.source_state in {strings.UNKNOWN, strings.MISSING}):
                     # 观察过期不终结部署意图，下一轮用最新观察重新协调。
                     return entity_record(attempt, StoredDeploymentAttempt)
-            if status == DEPLOYED:
+            if status == strings.DEPLOYED:
                 build = session.get(Build, attempt.build_id, with_for_update=True)
                 if (
-                    build.build_status != SUCCEEDED
+                    build.build_status != strings.SUCCEEDED
                     or not build.output_set_id
                     or build.commit_sha != head
                 ):
-                    status, reason = STALE, TARGET_OR_BUILD_CHANGED
+                    status, reason = strings.STALE, strings.TARGET_OR_BUILD_CHANGED
                 else:
                     retain_deployment(session, key.environment, build.build_id)
                     target.active_build_id = build.build_id
                     target.version += 1
-                    target.source_state = MATCHED
+                    target.source_state = strings.MATCHED
                     session.flush()
             # 已持目标行锁，串行化此目标下的所有结算；刷新后读取数据库时间。
             attempt.deployment_status = status
             attempt.reason = reason
             attempt.version += 1
-            if status == DEPLOYED:
+            if status == strings.DEPLOYED:
                 attempt.deployed_at = func.clock_timestamp()
             session.flush()
             return entity_record(attempt, StoredDeploymentAttempt)
@@ -200,8 +190,9 @@ class DeploymentStore:
                        DeploymentAttempt.environment == environment,
                        DeploymentAttempt.repository == DeploymentTarget.repository,
                        DeploymentAttempt.branch_name == DeploymentTarget.branch_name,
-                       DeploymentAttempt.deployment_status == DEPLOYED, DeploymentAttempt.deployed_at.is_not(None),
-                       Build.build_status == SUCCEEDED, ArtifactSet.state == strings.SEALED)
+                       DeploymentAttempt.deployment_status == strings.DEPLOYED,
+                       DeploymentAttempt.deployed_at.is_not(None),
+                       Build.build_status == strings.SUCCEEDED, ArtifactSet.state == strings.SEALED)
                 .order_by(DeploymentAttempt.deployed_at.desc(), Build.build_id.desc()).limit(1))
             if winner is None:
                 raise ValueError(MISSING_ACTIVE_DEPLOYMENT)

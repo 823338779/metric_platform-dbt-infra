@@ -53,6 +53,9 @@ class ExecutionLogStore:
             entities = session.scalars(select(RuntimeExecutionLog).where(
                 RuntimeExecutionLog.build_id == build_id, RuntimeExecutionLog.log_id > after,
             ).order_by(RuntimeExecutionLog.log_id).limit(limit + 1)).all()
-            rows = [ExecutionLogView.model_validate(row) for row in entities[:limit]]
+            rows = [
+                ExecutionLogView.model_validate({name: getattr(row, name) for name in ExecutionLogView.model_fields})
+                for row in entities[:limit]
+            ]
         following = write_cursor(scope, rows[-1].log_id if rows else str(after))
         return rows, following, len(entities) > limit

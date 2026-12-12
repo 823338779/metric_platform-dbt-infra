@@ -36,21 +36,6 @@ OUTPUT_PROJECT_CONFLICT_MESSAGE: Final = "Output belongs to a different project"
 REQUIRED_BUILD_OUTPUT_MESSAGE: Final = "BUILD_RUN requires a complete validated output artifact set"
 
 # ORM 表达式显式保留条件更新和行锁，时间边界由数据库判断。
-EXECUTING = strings.EXECUTING
-PREPARATION_ONLY = strings.PREPARATION_ONLY
-PREPARING = strings.PREPARING
-QUEUED = strings.QUEUED
-RUNNING = strings.RUNNING
-SUCCEEDED = strings.SUCCEEDED
-FAILED = strings.FAILED
-NEVER = strings.NEVER
-EXTERNAL = strings.EXTERNAL
-OUTCOME_UNKNOWN = strings.EXECUTION_OUTCOME_UNKNOWN
-LEASE_EXPIRED = strings.LEASE_EXPIRED
-SEALED = strings.SEALED
-EXECUTION = strings.EXECUTION
-EXPIRED_UNCONFIRMED = strings.EXPIRED_UNCONFIRMED
-STOPPED = strings.STOPPED
 REQUIRED_BUILD_FILES = frozenset({strings.MANIFEST_PATH})
 MAX_DIAGNOSTIC = 1024 * 1024
 
@@ -80,7 +65,7 @@ class JobStore:
                 session.scalar(
                     select(RuntimeAttempt.execution_stage).where(RuntimeAttempt.attempt_id == str(attempt_id))
                 )
-                != PREPARING
+                != strings.PREPARING
             )
 
     def claim(
@@ -95,7 +80,7 @@ class JobStore:
             job = session.scalar(
                 select(Build)
                 .where(
-                    Build.build_status == QUEUED,
+                    Build.build_status == strings.QUEUED,
                     Build.available_at <= func.clock_timestamp(),
                     Build.toolchain_version == toolchain_version,
                     # 指定任务时只认领该记录。
@@ -120,7 +105,7 @@ class JobStore:
             )
             # attempt 必须先落库，再关联到构建并标记运行中。
             session.flush()
-            job.build_status = RUNNING
+            job.build_status = strings.RUNNING
             job.attempt_no += 1
             job.current_attempt_id = attempt_id
             if job.started_at is None:
@@ -138,8 +123,8 @@ class JobStore:
             .join(RuntimeAttempt, RuntimeAttempt.attempt_id == Build.current_attempt_id)
             .where(
                 Build.build_id == str(build_id),
-                Build.build_status == RUNNING,
-                RuntimeAttempt.state == EXECUTING,
+                Build.build_status == strings.RUNNING,
+                RuntimeAttempt.state == strings.EXECUTING,
                 RuntimeAttempt.lease_token == str(token),
                 RuntimeAttempt.lease_expires_at > func.clock_timestamp(),
             )
@@ -185,12 +170,12 @@ class JobStore:
             job = self._authorized(session, build_id, token)
             if not job:
                 return False
-            job.phase = strings.RESOLVING_SOURCE if phase == PREPARING else phase
+            job.phase = strings.RESOLVING_SOURCE if phase == strings.PREPARING else phase
             if external:
                 session.execute(
                     update(RuntimeAttempt)
                     .where(RuntimeAttempt.attempt_id == job.current_attempt_id)
-                    .values(execution_stage=EXTERNAL, external_execution_refs=external_execution_refs or {})
+                    .values(execution_stage=strings.EXTERNAL, external_execution_refs=external_execution_refs or {})
                 )
             return True
 
@@ -203,7 +188,7 @@ class JobStore:
             if not job:
                 return False
             source = session.get(ArtifactSet, set_id)
-            if not source or source.state != SEALED or source.project_id != job.project_id:
+            if not source or source.state != strings.SEALED or source.project_id != job.project_id:
                 raise ValueError(INVALID_SOURCE_SET_MESSAGE)
             if job.input_set_id is not None and job.input_set_id != str(set_id):
                 raise ValueError(IMMUTABLE_JOB_INPUT_MESSAGE)
@@ -233,7 +218,8 @@ class JobStore:
                 if output_set_id is None:
                     raise ValueError(REQUIRED_BUILD_OUTPUT_MESSAGE)
                 output = session.get(ArtifactSet, output_set_id, with_for_update=True, populate_existing=True)
-                if not output or output.producer_attempt_id != job.current_attempt_id or output.kind != EXECUTION:
+                if (not output or output.producer_attempt_id != job.current_attempt_id
+                        or output.kind != strings.EXECUTION):
                     raise ValueError(OUTPUT_ATTEMPT_CONFLICT_MESSAGE)
                 if output.project_id != job.project_id:
                     raise ValueError(OUTPUT_PROJECT_CONFLICT_MESSAGE)
@@ -265,10 +251,12 @@ class JobStore:
                     update(RuntimeAttempt)
                     .where(RuntimeAttempt.attempt_id == job.current_attempt_id)
                     .values(
-                        state=SUCCEEDED, stop_confirmed_at=func.clock_timestamp(), finished_at=func.clock_timestamp()
+                        state=strings.SUCCEEDED,
+                        stop_confirmed_at=func.clock_timestamp(),
+                        finished_at=func.clock_timestamp(),
                     )
                 )
-                job.build_status = SUCCEEDED
+                job.build_status = strings.SUCCEEDED
                 job.phase = "COMPLETE"
                 job.output_set_id = output_set_id
                 job.finished_at = func.clock_timestamp()
@@ -300,29 +288,29 @@ class JobStore:
                 update(RuntimeAttempt)
                 .where(RuntimeAttempt.attempt_id == job.current_attempt_id)
                 .values(
-                    state=FAILED if stopped else EXPIRED_UNCONFIRMED,
+                    state=strings.FAILED if stopped else strings.EXPIRED_UNCONFIRMED,
                     stop_confirmed_at=func.clock_timestamp() if stopped else None,
                     finished_at=func.clock_timestamp(),
                 )
             )
             if error_code == strings.CANCELLED:
                 job.build_status = strings.CANCELLED
-            elif error_code == OUTCOME_UNKNOWN or diagnostic.get("externalOutcomeUnknown"):
+            elif error_code == strings.EXECUTION_OUTCOME_UNKNOWN or diagnostic.get("externalOutcomeUnknown"):
                 job.build_status = strings.OUTCOME_UNKNOWN
             else:
-                job.build_status = FAILED
+                job.build_status = strings.FAILED
             job.error_code = error_code
             job.error_detail = diagnostic
             job.finished_at = func.clock_timestamp()
             return True
 
     def recover(self) -> int:
-        # 恢复只处理过期租约，健康实例的 RUNNING 任务不会被启动流程打断。
+        # 恢复只处理过期租约，健康实例的 strings.RUNNING 任务不会被启动流程打断。
         with self.db.fact_session() as session:
             jobs = session.scalars(
                 select(Build)
                 .where(
-                    Build.build_status.in_((QUEUED, RUNNING)),
+                    Build.build_status.in_((strings.QUEUED, strings.RUNNING)),
                     select(RuntimeAttempt.attempt_id)
                     .where(
                         RuntimeAttempt.attempt_id == Build.current_attempt_id,
@@ -339,26 +327,26 @@ class JobStore:
                     if job.current_attempt_id
                     else None
                 )
-                external = bool(attempt and attempt.execution_stage == EXTERNAL)
+                external = bool(attempt and attempt.execution_stage == strings.EXTERNAL)
                 if attempt:
-                    attempt.state = EXPIRED_UNCONFIRMED if external else STOPPED
+                    attempt.state = strings.EXPIRED_UNCONFIRMED if external else strings.STOPPED
                     attempt.finished_at = func.clock_timestamp()
                     attempt.stop_confirmed_at = None if external else func.clock_timestamp()
                     session.flush()
                 retry = (
                     job.attempt_no < job.max_attempts
-                    and job.retry_policy != NEVER
+                    and job.retry_policy != strings.NEVER
                     and not external
                 )
                 if retry:
-                    job.build_status = QUEUED
+                    job.build_status = strings.QUEUED
                     job.current_attempt_id = None
                     delay = 5 if job.attempt_no <= 1 else 15
                     job.available_at = func.clock_timestamp() + timedelta(seconds=delay)
                     session.flush()
                 else:
-                    code = OUTCOME_UNKNOWN if external else LEASE_EXPIRED
-                    job.build_status = strings.OUTCOME_UNKNOWN if external else FAILED
+                    code = strings.EXECUTION_OUTCOME_UNKNOWN if external else strings.LEASE_EXPIRED
+                    job.build_status = strings.OUTCOME_UNKNOWN if external else strings.FAILED
                     job.error_code = code
                     job.error_detail = JobErrorDetail(external_outcome_unknown=external).model_dump(
                         mode="json", by_alias=True, exclude_unset=True,
@@ -378,7 +366,10 @@ class JobStore:
                 return False
             session.execute(
                 update(RuntimeAttempt)
-                .where(RuntimeAttempt.attempt_id == str(attempt_id), RuntimeAttempt.state == EXPIRED_UNCONFIRMED)
-                .values(state=STOPPED, stop_confirmed_at=func.clock_timestamp())
+                .where(
+                    RuntimeAttempt.attempt_id == str(attempt_id),
+                    RuntimeAttempt.state == strings.EXPIRED_UNCONFIRMED,
+                )
+                .values(state=strings.STOPPED, stop_confirmed_at=func.clock_timestamp())
             )
             return True

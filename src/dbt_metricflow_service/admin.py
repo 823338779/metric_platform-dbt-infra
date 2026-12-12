@@ -23,7 +23,6 @@ from dbt_metricflow_service.storage.rows import row_record
 
 # 管理命令及输入格式常量集中定义，所有请求正文均经公开模型验证。
 INVALID_PROJECT_IDENTIFIER: Final[str] = "project identifier is invalid"
-LINKED_INPUT_FORBIDDEN: Final[str] = "input cannot contain linked paths"
 JSON_INPUT_TOO_LARGE: Final[str] = "JSON file size limit exceeded"
 INVALID_JSON_STRUCTURE: Final[str] = "JSON structure is invalid"
 EXTERNAL_STOP_CONFIRMATION_REQUIRED: Final[str] = "explicit external execution stop confirmation is required"
