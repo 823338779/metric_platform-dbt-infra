@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import threading
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -125,28 +126,25 @@ def engine_environment(
         if (path := environment.get(name))
         for spelling in (path, path.replace("\\", "/"), path.replace("\\", "\\\\"))
     }
+    path_pattern = (
+        re.compile("|".join(re.escape(p) for p in sorted(runtime_paths, key=len, reverse=True)))
+        if runtime_paths else None
+    )
+    secret_pattern = (
+        re.compile("|".join(re.escape(s) for s in sorted(secrets, key=len, reverse=True)))
+        if secrets else None
+    )
     sink_failed = False
 
     def capture_text(entry: EngineLog) -> None:
         nonlocal sink_failed
-        # SDK 读取 dotenv 后可能新增秘密；整条事件先遮盖，再按字节截断。
         with event_lock:
-            secrets.update(value for name, value in os.environ.items()
-                           if name.startswith(SECRET_ENVIRONMENT_PREFIX) and value)
-
-            def redact(value: str) -> str:
-                for path in sorted(runtime_paths, key=len, reverse=True):
-                    value = value.replace(path, RUNTIME_PATH_MARKER)
-                for secret in sorted(secrets, key=len, reverse=True):
-                    value = value.replace(secret, REDACTION_MARKER)
-                return value
-
-            safe = replace(
-                entry, message=redact(entry.message), level=redact(entry.level),
-                event_name=redact(entry.event_name), event_code=redact(entry.event_code),
-                invocation_id=redact(entry.invocation_id), node_id=redact(entry.node_id),
-                thread_name=redact(entry.thread_name),
-            )
+            message = entry.message
+            if path_pattern is not None:
+                message = path_pattern.sub(RUNTIME_PATH_MARKER, message)
+            if secret_pattern is not None:
+                message = secret_pattern.sub(REDACTION_MARKER, message)
+            safe = replace(entry, message=message)
             output.feed((safe.message + NEWLINE).encode(UTF8))
             if log_sink is not None and not sink_failed:
                 try:

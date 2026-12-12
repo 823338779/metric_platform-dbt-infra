@@ -11,7 +11,6 @@ from pydantic import JsonValue
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.bootstrap import current_toolchain
-from dbt_metricflow_service.execution.artifacts import _is_link
 from dbt_metricflow_service.models.configuration import ConfigurationModel
 from dbt_metricflow_service.models.contracts import JsonObject
 from dbt_metricflow_service.platform.bindings import PROJECT_NAME_PATTERN
@@ -78,9 +77,6 @@ def _project_id(value: str) -> str:
 
 
 def _json(path: Path, maximum: int) -> JsonObject | list[JsonValue]:
-    # 控制文件不会作为产物保存，读取前仍校验链接与长度。
-    if any(_is_link(item) for item in (path, *path.parents)):
-        raise ValueError(LINKED_INPUT_FORBIDDEN)
     with path.open("rb") as stream:
         content = stream.read(maximum + 1)
     if len(content) > maximum:

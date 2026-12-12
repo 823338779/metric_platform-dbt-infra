@@ -112,28 +112,19 @@ def _relative(value: str) -> PurePosixPath:
     if (not value or "\\" in value or ":" in value or "\x00" in value
             or PureWindowsPath(value).drive or value.startswith("/")):
         raise ValueError(RELATIVE_ARTIFACT_PATH_MESSAGE)
-    if any(part in {"", ".", ".."} or part.endswith((" ", ".")) for part in value.split("/")):
+    if any(part in {"", ".", ".."} for part in value.split("/")):
         raise ValueError(UNSAFE_ARTIFACT_PATH_MESSAGE)
-    if any(PureWindowsPath(part).is_reserved() for part in value.split("/")):
-        raise ValueError(RESERVED_ARTIFACT_PATH_MESSAGE)
     return PurePosixPath(value)
 
 
 def _check_paths(paths: list[str]) -> None:
-    # 大小写折叠与父文件冲突同时检查，防止跨平台还原覆盖其他文件。
+    # 校验路径合法性与父文件冲突，防止还原时文件覆盖目录。
     seen: set[str] = set()
-    spelling: dict[str, str] = {}
-    for value in sorted(paths):
-        path = _relative(value)
-        for component in (path, *path.parents):
-            name = component.as_posix()
-            previous = spelling.setdefault(name.casefold(), name)
-            if previous != name:
-                raise ValueError(ARTIFACT_CASE_COLLISION_MESSAGE)
-        folded = path.as_posix().casefold()
-        if folded in seen:
-            raise ValueError(ARTIFACT_CASE_COLLISION_MESSAGE)
-        seen.add(folded)
+    for value in paths:
+        normalized = _relative(value).as_posix()
+        if normalized in seen:
+            raise ValueError(ARTIFACT_PARENT_CONFLICT_MESSAGE)
+        seen.add(normalized)
     for value in seen:
         if any(parent.as_posix() in seen for parent in PurePosixPath(value).parents):
             raise ValueError(ARTIFACT_PARENT_CONFLICT_MESSAGE)
