@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Final
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, field_validator
+from pydantic.alias_generators import to_camel
 
 from dbt_metricflow_service import constants as strings
 
@@ -85,6 +86,8 @@ class BuildView(Contract):
 class ExecutionLogView(Contract):
     """前端展示的一条 dbt 详细日志；消息必须作为文本渲染。"""
 
+    model_config = ConfigDict(extra="ignore", populate_by_name=True, alias_generator=to_camel, from_attributes=True)
+
     log_id: str = Field(description="日志唯一标识，以十进制字符串返回，避免 JavaScript 整数精度丢失")
     job_id: UUID = Field(description="所属任务标识")
     attempt_id: UUID = Field(description="执行尝试标识，可用于区分重试")
@@ -99,6 +102,16 @@ class ExecutionLogView(Contract):
     thread_name: str = Field(description="产生事件的线程名称")
     message: str = Field(description="脱敏后的完整消息，可包含换行和 ANSI 转义序列，不是 HTML")
     created_at: datetime = Field(description="日志写入数据库的时间，UTC")
+
+    @field_validator("log_id", mode="before")
+    @classmethod
+    def stringify_log_id(cls, value: int | str) -> str:
+        return str(value)
+
+    @field_validator("event_time", "created_at")
+    @classmethod
+    def normalize_utc(cls, value: datetime) -> datetime:
+        return value.astimezone(UTC)
 
 
 class ExecutionLogPage(Contract):

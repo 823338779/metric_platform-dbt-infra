@@ -1,7 +1,6 @@
 """数据库记录类型；UUID 由连接适配器读取为字符串，时间保持 datetime。"""
 
 from datetime import datetime
-from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -37,59 +36,6 @@ class ArtifactMetadata(StoredRecord):
     project_digest: str | None = None
     toolchain_version: str | None = "1"
     format_version: str = "1"
-
-
-class StoredExecutionLog(StoredRecord):
-    """脱离 Session 的执行日志快照；不暴露数据库实体。"""
-
-    log_id: int
-    build_id: str
-    job_id: str
-    attempt_id: str
-    phase: str
-    command: str
-    event_time: datetime
-    level: str
-    event_name: str
-    event_code: str
-    invocation_id: str
-    node_id: str
-    thread_name: str
-    message: str
-    created_at: datetime
-
-
-class StoredArtifactSet(ArtifactMetadata):
-    set_id: str
-    project_id: str
-    producer_attempt_id: str | None
-    kind: str
-    state: str
-    content_digest: str | None
-    file_count: int
-    raw_bytes: int
-    created_at: datetime
-    sealed_at: datetime | None
-
-
-class ArtifactDigestEntry(StoredRecord):
-    relative_path: str
-    raw_sha256: str
-    raw_size: int
-
-
-class CaptureFile(ArtifactDigestEntry):
-    path: Path
-    executable: bool
-
-
-class StoredArtifactFile(ArtifactDigestEntry):
-    set_id: str
-    content: bytes
-    codec: str
-    stored_size: int
-    media_type: str
-    executable: bool
 
 
 class StoredBuild(StoredRecord):

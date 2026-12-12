@@ -5,6 +5,8 @@ import hashlib
 import io
 import mimetypes
 import stat
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final
 from uuid import uuid4
@@ -25,14 +27,7 @@ from dbt_metricflow_service.storage.entities import (
     RuntimeAttempt,
 )
 from dbt_metricflow_service.storage.postgres import Database
-from dbt_metricflow_service.storage.records import (
-    ArtifactDigestEntry,
-    ArtifactMetadata,
-    CaptureFile,
-    StoredArtifactFile,
-    StoredArtifactSet,
-)
-from dbt_metricflow_service.storage.rows import entity_record
+from dbt_metricflow_service.storage.records import ArtifactMetadata
 
 ARTIFACT_CASE_COLLISION_MESSAGE: Final = "artifact paths have a case collision"
 ARTIFACT_CHANGED_MESSAGE: Final = "artifact file changed during capture"
@@ -130,7 +125,16 @@ def _check_paths(paths: list[str]) -> None:
             raise ValueError(ARTIFACT_PARENT_CONFLICT_MESSAGE)
 
 
-def _digest(files: list[ArtifactDigestEntry]) -> str:
+@dataclass(slots=True)
+class _CaptureFile:
+    relative_path: str
+    path: Path
+    raw_size: int
+    raw_sha256: str
+    executable: bool
+
+
+def _digest(files: Sequence[_CaptureFile | ArtifactFile]) -> str:
     digest = hashlib.sha256()
     for item in sorted(files, key=lambda item: item.relative_path):
         for value in (item.relative_path, item.raw_sha256, str(item.raw_size)):
@@ -206,7 +210,7 @@ def _files(directory: Path, kind: str, max_file_bytes: int) -> list[tuple[str, P
     return sorted(result.items())
 
 
-def _decode(row: StoredArtifactFile, max_file_bytes: int) -> bytes:
+def _decode(row: ArtifactFile, max_file_bytes: int) -> bytes:
     # 限制解压输出，且逐文件核对长度和原始摘要，拒绝损坏与解压炸弹。
     size = row.raw_size
     if size < 0 or size > max_file_bytes or row.stored_size > max_file_bytes:
@@ -247,7 +251,7 @@ class ArtifactStore:
         if memory_files and kind != EXECUTION:
             raise ValueError(UNSUPPORTED_ARTIFACT_KIND_MESSAGE)
         metadata = metadata or ArtifactMetadata()
-        files: list[CaptureFile] = []
+        files: list[_CaptureFile] = []
         total = 0
         # 先完成路径和容量检查，再以单个事务保存集合，失败不会留下半份快照。
         paths = dict(_files(Path(directory), kind, self.max_file_bytes))
@@ -261,7 +265,7 @@ class ArtifactStore:
             total += size
             if size > self.max_file_bytes or total > self.max_set_bytes:
                 raise ValueError(ARTIFACT_SET_LIMIT_MESSAGE)
-            files.append(CaptureFile(
+            files.append(_CaptureFile(
                 relative_path=relative, path=path, raw_size=size, raw_sha256="",
                 executable=False if from_memory else bool(path.stat().st_mode & stat.S_IXUSR),
             ))
@@ -316,18 +320,17 @@ class ArtifactStore:
 
     def seal(self, set_id: str, session: Session) -> None:
         # 调用方负责租约校验；同一事务锁定集合并核对完整内容后才能发布。
-        entity = session.get(ArtifactSet, set_id, with_for_update=True, populate_existing=True)
-        row = entity_record(entity, StoredArtifactSet)
+        row = session.get(ArtifactSet, set_id, with_for_update=True, populate_existing=True)
         if row is None or row.state not in {STAGING, SEALED}:
             raise ValueError(UNSEALABLE_ARTIFACT_SET_MESSAGE)
-        files = [entity_record(file, StoredArtifactFile) for file in session.scalars(
-            select(ArtifactFile).where(ArtifactFile.set_id == set_id).order_by(ArtifactFile.relative_path))]
+        files = list(session.scalars(
+            select(ArtifactFile).where(ArtifactFile.set_id == set_id).order_by(ArtifactFile.relative_path)))
         self._validate(row, files)
         if row.state == STAGING:
             session.execute(update(ArtifactSet).where(ArtifactSet.set_id == set_id)
                                .values(state=SEALED, sealed_at=func.clock_timestamp()))
 
-    def _validate(self, metadata: StoredArtifactSet, files: list[StoredArtifactFile]) -> None:
+    def _validate(self, metadata: ArtifactSet, files: list[ArtifactFile]) -> None:
         _check_paths([row.relative_path for row in files])
         total = sum(row.raw_size for row in files)
         if total > self.max_set_bytes or total != metadata.raw_bytes or len(files) != metadata.file_count:
@@ -341,16 +344,13 @@ class ArtifactStore:
         # 仅读取指定文件即可进行 API 前置校验，不必还原整个项目目录。
         relative_path = _relative(relative_path).as_posix()
         with self.database.session() as session:
-            metadata = entity_record(
-                session.get(ArtifactSet, set_id, with_for_update={"read": True}),
-                StoredArtifactSet,
-            )
+            metadata = session.get(ArtifactSet, set_id, with_for_update={"read": True})
             if metadata is None or metadata.state != SEALED:
                 raise ValueError(UNSEALED_ARTIFACT_FILE_MESSAGE)
             # 先核对数据库记录里的格式，再读取仅该版本才可信的文件。
             if required_format is not None and metadata.format_version != required_format:
                 raise ArtifactFormatMismatch()
-            row = entity_record(session.get(ArtifactFile, (set_id, relative_path)), StoredArtifactFile)
+            row = session.get(ArtifactFile, (set_id, relative_path))
             if row is None:
                 raise ValueError(MISSING_ARTIFACT_FILE_MESSAGE)
             return _decode(row, self.max_file_bytes)
@@ -363,14 +363,11 @@ class ArtifactStore:
         if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
             raise ValueError(NONEMPTY_ARTIFACT_DESTINATION_MESSAGE)
         with self.database.session() as session:
-            metadata = entity_record(
-                session.get(ArtifactSet, set_id, with_for_update={"read": True}),
-                StoredArtifactSet,
-            )
+            metadata = session.get(ArtifactSet, set_id, with_for_update={"read": True})
             if metadata is None or metadata.state != SEALED:
                 raise ValueError(UNSEALED_ARTIFACT_SET_MESSAGE)
-            files = [entity_record(file, StoredArtifactFile) for file in session.scalars(
-                select(ArtifactFile).where(ArtifactFile.set_id == set_id).order_by(ArtifactFile.relative_path))]
+            files = list(session.scalars(
+                select(ArtifactFile).where(ArtifactFile.set_id == set_id).order_by(ArtifactFile.relative_path)))
             self._validate(metadata, files)
             destination.mkdir(parents=True, exist_ok=True)
             for row in files:

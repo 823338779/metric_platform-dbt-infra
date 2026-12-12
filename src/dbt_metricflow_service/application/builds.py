@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC
 from functools import partial
 from typing import Final
 from uuid import UUID
@@ -13,7 +12,7 @@ from dbt_metricflow_service.settings import Settings
 from dbt_metricflow_service.storage.builds import BuildStore
 from dbt_metricflow_service.storage.records import StoredBuild, StoredDeploymentAttempt
 
-from ..models.builds import BuildRequest, BuildStatus, BuildView, ExecutionLogPage, ExecutionLogView
+from ..models.builds import BuildRequest, BuildStatus, BuildView, ExecutionLogPage
 from ..models.contracts import Page
 from ..models.deployments import DeploymentKey
 from ..models.service import ErrorView
@@ -87,13 +86,7 @@ class BuildService:
             rows, next_cursor, has_more = ExecutionLogStore(self.store.db).list(build.build_id, cursor, limit)
         except ValueError as error:
             raise ServiceError(strings.INVALID_CURSOR, str(error)) from error
-        return ExecutionLogPage(items=[ExecutionLogView(
-            log_id=str(row.log_id), job_id=row.job_id, attempt_id=row.attempt_id,
-            phase=row.phase, command=row.command, event_time=row.event_time.astimezone(UTC), level=row.level,
-            event_name=row.event_name, event_code=row.event_code, invocation_id=row.invocation_id,
-            node_id=row.node_id, thread_name=row.thread_name, message=row.message,
-            created_at=row.created_at.astimezone(UTC),
-        ) for row in rows], next_cursor=next_cursor, has_more=has_more)
+        return ExecutionLogPage(items=rows, next_cursor=next_cursor, has_more=has_more)
 
     def view(
         self, row: StoredBuild, initial: StoredDeploymentAttempt | None,

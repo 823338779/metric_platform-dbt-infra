@@ -5,12 +5,12 @@ from collections.abc import Sequence
 from sqlalchemy import func, select
 
 from dbt_metricflow_service.execution.logs import EngineLog
+from dbt_metricflow_service.models.builds import ExecutionLogView
 
 from .entities import RuntimeExecutionLog
 from .paging import read_cursor, write_cursor
 from .postgres import Database
-from .records import LeasedBuild, StoredExecutionLog
-from .rows import entity_record
+from .records import LeasedBuild
 
 EXECUTION_LOG_CURSOR_SCOPE = "build-execution-logs"
 EXECUTION_LOG_LOCK_PREFIX = "execution-logs:"
@@ -38,7 +38,7 @@ class ExecutionLogStore:
 
     def list(
         self, build_id: str, cursor: str | None = None, limit: int = 100,
-    ) -> tuple[list[StoredExecutionLog], str, bool]:
+    ) -> tuple[list[ExecutionLogView], str, bool]:
         """按构建有界续读；空页保留位置，避免轮询时从头重复加载。"""
         scope = [EXECUTION_LOG_CURSOR_SCOPE, build_id]
         position = read_cursor(scope, cursor, limit)
@@ -53,6 +53,6 @@ class ExecutionLogStore:
             entities = session.scalars(select(RuntimeExecutionLog).where(
                 RuntimeExecutionLog.build_id == build_id, RuntimeExecutionLog.log_id > after,
             ).order_by(RuntimeExecutionLog.log_id).limit(limit + 1)).all()
-            rows = [entity_record(row, StoredExecutionLog) for row in entities[:limit]]
-        following = write_cursor(scope, str(rows[-1].log_id if rows else after))
+            rows = [ExecutionLogView.model_validate(row) for row in entities[:limit]]
+        following = write_cursor(scope, rows[-1].log_id if rows else str(after))
         return rows, following, len(entities) > limit
