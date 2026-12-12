@@ -54,7 +54,7 @@ class CatalogService:
     def _build(self, build_id: UUID | str) -> StoredBuild:
         build = self.builds.get(str(build_id))
         if not build:
-            raise ServiceError(strings.BUILD_NOT_FOUND, strings.BUILD_NOT_FOUND_MESSAGE, 404)
+            raise ServiceError(strings.BUILD_NOT_FOUND, "build does not exist", 404)
         return build
 
     @staticmethod
@@ -103,7 +103,7 @@ class CatalogService:
             selected, following = page(matches, scope=scope, cursor=cursor, limit=limit,
                                        identity=lambda item: item.resource_id)
         except ValueError as error:
-            raise ServiceError(strings.INVALID_CURSOR, strings.INVALID_CURSOR_MESSAGE) from error
+            raise ServiceError(strings.INVALID_CURSOR, "invalid cursor") from error
         while True:
             result = Page[ResourceSummary](items=selected, next_cursor=following)
             try:
@@ -131,7 +131,7 @@ class CatalogService:
         source = None
         if path and build.input_set_id:
             try:
-                content = self.artifacts.read_file(build.input_set_id, path).decode(strings.UTF8)
+                content = self.artifacts.read_file(build.input_set_id, path).decode("utf-8")
             except (ValueError, KeyError) as error:
                 raise ServiceError(strings.SOURCE_UNAVAILABLE, UNAVAILABLE_SOURCE_MESSAGE, 503) from error
             source = ResourceSourceView(path=path, content=content)

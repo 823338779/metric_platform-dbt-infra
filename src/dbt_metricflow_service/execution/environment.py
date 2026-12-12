@@ -15,7 +15,7 @@ def build_engine_environment(project: Path, profiles: Path, schema: str, target:
         strings.DBT_PROFILES_DIR: str(profiles),
         strings.DBT_TARGET_PATH: str(project / TARGET_DIRECTORY),
         strings.DBT_PLATFORM_SCHEMA: schema,
-        strings.DBT_SEND_ANONYMOUS_USAGE_STATS: strings.DBT_TELEMETRY_DISABLED,
+        strings.DBT_SEND_ANONYMOUS_USAGE_STATS: "false",
         strings.DBT_TARGET: target,
-        strings.PYTHONUTF8: strings.UTF8_ENV_ENABLED,
+        "PYTHONUTF8": "1",
     }

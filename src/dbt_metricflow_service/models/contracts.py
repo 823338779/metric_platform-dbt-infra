@@ -6,21 +6,19 @@ from typing import Final, Generic, TypeAlias, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from pydantic.alias_generators import to_camel
 
-from dbt_metricflow_service import constants as strings
-
 INVALID_BRANCH_NAME_MESSAGE: Final[str] = 'branchName must be a short Git branch name'
 
 SHA_PATTERN = r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$"
-REF_PREFIX = strings.GIT_REF_PREFIX
+REF_PREFIX = "refs/"
 MAIN_BRANCH = "main"
 INVALID_REF = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]")
-REF_SUFFIX = strings.GIT_LOCK_SUFFIX
+REF_SUFFIX = ".lock"
 
 
 class Contract(BaseModel):
     """公开 JSON 统一 camelCase，拒绝未声明的历史别名。"""
 
-    model_config = ConfigDict(extra=strings.EXTRA_FORBID, populate_by_name=True, alias_generator=to_camel)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, alias_generator=to_camel)
 
 
 JsonObject: TypeAlias = dict[str, JsonValue]

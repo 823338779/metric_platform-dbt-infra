@@ -10,10 +10,8 @@ from typing import Final, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from dbt_metricflow_service import constants as strings
-
 CURSOR_FILTER_MISMATCH_MESSAGE: Final = "cursor filter mismatch"
-INVALID_CURSOR_MESSAGE: Final = strings.INVALID_CURSOR_MESSAGE
+INVALID_CURSOR_MESSAGE: Final = "invalid cursor"
 INVALID_PAGE_LIMIT_MESSAGE: Final = "limit must be between 1 and 200"
 
 # 泛型保留调用方的元素或执行结果类型。
@@ -21,10 +19,10 @@ T = TypeVar("T")
 
 
 class CursorToken(BaseModel):
-    model_config = ConfigDict(extra=strings.EXTRA_FORBID, populate_by_name=True, strict=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, strict=True)
 
     version: int
-    filter_digest: str = Field(alias=strings.CURSOR_FILTER_ALIAS)
+    filter_digest: str = Field(alias="filter")
     after: str
 
 

@@ -30,9 +30,9 @@ class RequestBodyLimitMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
-            scope[strings.ASGI_TYPE_FIELD] != strings.ASGI_HTTP_SCOPE
-            or scope.get(strings.ASGI_METHOD_FIELD) != strings.HTTP_POST_METHOD
-            or not ENGINE_WRITE_PATH.fullmatch(scope.get(strings.ASGI_PATH_FIELD, ""))
+            scope["type"] != "http"
+            or scope.get("method") != "POST"
+            or not ENGINE_WRITE_PATH.fullmatch(scope.get("path", ""))
         ):
             await self._app(scope, receive, send)
             return
@@ -45,15 +45,15 @@ class RequestBodyLimitMiddleware:
         body = bytearray()
         while True:
             message = await receive()
-            if message[strings.ASGI_TYPE_FIELD] == strings.ASGI_HTTP_DISCONNECT:
+            if message["type"] == "http.disconnect":
                 return
-            if message[strings.ASGI_TYPE_FIELD] != strings.ASGI_HTTP_REQUEST:
+            if message["type"] != "http.request":
                 continue
-            body.extend(message.get(strings.ASGI_BODY_FIELD, b""))
+            body.extend(message.get("body", b""))
             if len(body) > self._max_bytes:
                 await self._reject(scope, receive, send)
                 return
-            if not message.get(strings.ASGI_MORE_BODY_FIELD, False):
+            if not message.get("more_body", False):
                 break
 
         replayed = False
@@ -63,9 +63,9 @@ class RequestBodyLimitMiddleware:
             if not replayed:
                 replayed = True
                 return {
-                    strings.ASGI_TYPE_FIELD: strings.ASGI_HTTP_REQUEST,
-                    strings.ASGI_BODY_FIELD: bytes(body),
-                    strings.ASGI_MORE_BODY_FIELD: False,
+                    "type": "http.request",
+                    "body": bytes(body),
+                    "more_body": False,
                 }
             return await receive()
 
@@ -73,7 +73,7 @@ class RequestBodyLimitMiddleware:
 
     @staticmethod
     def _content_length(scope: Scope) -> int | None:
-        for name, value in scope.get(strings.ASGI_HEADERS_FIELD, []):
+        for name, value in scope.get("headers", []):
             if name.lower() == b"content-length":
                 try:
                     return int(value)
@@ -87,6 +87,6 @@ class RequestBodyLimitMiddleware:
             status_code=413,
             content=ErrorResponse(error=ErrorView(
                 code=strings.REQUEST_TOO_LARGE, message=REQUEST_BODY_TOO_LARGE,
-            )).model_dump(mode=strings.JSON_MODE, by_alias=True),
+            )).model_dump(mode="json", by_alias=True),
         )
         await response(scope, receive, send)

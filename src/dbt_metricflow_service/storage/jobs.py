@@ -87,7 +87,7 @@ class JobStore:
         self,
         worker_id: UUID | str,
         *,
-        toolchain_version: str = strings.DEFAULT_TOOLCHAIN_NAMESPACE,
+        toolchain_version: str = "default",
         build_id: UUID | str | None = None,
     ) -> LeasedBuild | None:
         # 短事务领取一个任务，跳过其他 worker 已锁住的任务。
@@ -287,10 +287,10 @@ class JobStore:
         stopped: bool = True,
     ) -> bool:
         # 错误详情也有字节预算，禁止在失败路径写入无限增长的异常堆栈。
-        diagnostic = (detail or JobErrorDetail()).model_dump(mode=strings.JSON_MODE, by_alias=True, exclude_unset=True)
+        diagnostic = (detail or JobErrorDetail()).model_dump(mode="json", by_alias=True, exclude_unset=True)
         if len(json.dumps(diagnostic, ensure_ascii=False).encode()) > self.max_diagnostic_bytes:
             diagnostic = JobErrorDetail(message=DIAGNOSTIC_SIZE_LIMIT_MESSAGE).model_dump(
-                mode=strings.JSON_MODE, by_alias=True, exclude_unset=True,
+                mode="json", by_alias=True, exclude_unset=True,
             )
         with self.db.fact_session() as session:
             job = self._authorized(session, build_id, token)
@@ -307,7 +307,7 @@ class JobStore:
             )
             if error_code == strings.CANCELLED:
                 job.build_status = strings.CANCELLED
-            elif error_code == OUTCOME_UNKNOWN or diagnostic.get(strings.EXTERNAL_OUTCOME_UNKNOWN_ALIAS):
+            elif error_code == OUTCOME_UNKNOWN or diagnostic.get("externalOutcomeUnknown"):
                 job.build_status = strings.OUTCOME_UNKNOWN
             else:
                 job.build_status = FAILED
@@ -361,7 +361,7 @@ class JobStore:
                     job.build_status = strings.OUTCOME_UNKNOWN if external else FAILED
                     job.error_code = code
                     job.error_detail = JobErrorDetail(external_outcome_unknown=external).model_dump(
-                        mode=strings.JSON_MODE, by_alias=True, exclude_unset=True,
+                        mode="json", by_alias=True, exclude_unset=True,
                     )
                     job.finished_at = func.clock_timestamp()
             return len(jobs)

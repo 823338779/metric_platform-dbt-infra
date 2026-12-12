@@ -111,7 +111,7 @@ def _validate_shape(tree: exp.Expression) -> None:
 def _check_rule(rule: RowRule, columns: dict[str, str]) -> None:
     # 字段匹配采用精确物理名；检查整型边界，避免数据库隐式转换。
     dtype = rule.column_type.upper().strip()
-    if rule.operator != strings.IN or columns[rule.column_name].upper().strip() != dtype:
+    if rule.operator != "IN" or columns[rule.column_name].upper().strip() != dtype:
         raise unverifiable()
     if dtype in INTEGER_BITS:
         bound = 2 ** (INTEGER_BITS[dtype] - 1)

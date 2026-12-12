@@ -29,10 +29,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 0.25
 INPUT_LOST = strings.INPUT_LOST
-INTERRUPTED = strings.EXECUTION_OUTCOME_UNKNOWN
 WORKER_FAILED = strings.WORKER_FAILED
 FAILURE_LOG: Final[str] = "Runtime worker operation failed: %s"
-EXTERNAL_OUTCOME_UNKNOWN = strings.EXTERNAL_OUTCOME_UNKNOWN_ALIAS
+EXTERNAL_OUTCOME_UNKNOWN = "externalOutcomeUnknown"
 
 
 class Worker:
@@ -108,7 +107,8 @@ class Worker:
             # 停机或失租时等待引擎退出；未确认的外部写入继续保留引用保护。
             external = await asyncio.to_thread(self.jobs.external_started, job.attempt_id)
             await self._fail(
-                job, INTERRUPTED, detail=JobErrorDetail(external_outcome_unknown=external), stopped=not external,
+                job, strings.EXECUTION_OUTCOME_UNKNOWN,
+                detail=JobErrorDetail(external_outcome_unknown=external), stopped=not external,
             )
             if self._stopping:
                 raise
@@ -119,7 +119,11 @@ class Worker:
                 job, error.code, detail=JobErrorDetail(external_outcome_unknown=external), stopped=not external,
             )
         except ExecutionError as error:
-            code = INTERRUPTED if error.code == ERROR_COMMAND_FAILED and not error.stopped else error.code
+            code = (
+                strings.EXECUTION_OUTCOME_UNKNOWN
+                if error.code == ERROR_COMMAND_FAILED and not error.stopped
+                else error.code
+            )
             detail = error.payload.model_copy()
             detail.external_outcome_unknown = not error.stopped
             await self._fail(job, code, detail=detail, stopped=error.stopped)

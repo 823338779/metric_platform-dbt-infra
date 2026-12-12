@@ -96,7 +96,7 @@ class DeploymentService:
         if status in {strings.FAILED, strings.CANCELLED, strings.OUTCOME_UNKNOWN}:
             # 外部结果未知的构建已终结，部署记为失败；未停止执行仍由租约记录保护。
             deployment_status = strings.FAILED if status == strings.OUTCOME_UNKNOWN else status
-            settled = self.store.settle(key, generation, deployment_status, strings.BUILD_ + status)
+            settled = self.store.settle(key, generation, deployment_status, "BUILD_" + status)
             return attempt_view(cast(StoredDeploymentAttempt, settled))
         if status != strings.SUCCEEDED:
             return attempt_view(attempt)

@@ -4,8 +4,6 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from dbt_metricflow_service import constants as strings
-
 from ..models.contracts import Contract
 from ..models.queries import QueryMode, ResultColumn
 
@@ -13,7 +11,7 @@ from ..models.queries import QueryMode, ResultColumn
 class QueryFilter(BaseModel):
     """页面可组合的单个结构化筛选条件。"""
 
-    model_config = ConfigDict(extra=strings.EXTRA_FORBID)
+    model_config = ConfigDict(extra="forbid")
     field: str
     operator: str
     value: JsonValue
@@ -33,16 +31,16 @@ class ResolvedGroupByBinding(BaseModel):
 class CompiledQuery(BaseModel):
     """已解析选项与时间的引擎查询，不携带持久任务身份。"""
 
-    model_config = ConfigDict(extra=strings.EXTRA_FORBID, populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     mode: QueryMode
     metrics: list[str] = Field(default_factory=list)
-    group_by: list[str] = Field(default_factory=list, alias=strings.GROUP_BY_ALIAS)
+    group_by: list[str] = Field(default_factory=list, alias="groupBy")
     bound_group_by: list[ResolvedGroupByBinding] | None = None
     filters: list[QueryFilter] = Field(default_factory=list)
-    start_time: datetime | None = Field(default=None, alias=strings.START_TIME_ALIAS)
-    end_time: datetime | None = Field(default=None, alias=strings.END_TIME_ALIAS)
-    order_by: list[str] = Field(default_factory=list, alias=strings.ORDER_BY_ALIAS)
+    start_time: datetime | None = Field(default=None, alias="startTime")
+    end_time: datetime | None = Field(default=None, alias="endTime")
+    order_by: list[str] = Field(default_factory=list, alias="orderBy")
     limit: int = Field(default=1000, ge=1, le=10_000)
 
 
@@ -50,7 +48,7 @@ class NativeDimension(Contract):
     token: str
     name: str | None = None
     semantic_model_name: str | None = None
-    type: str = strings.UNKNOWN_VALUE_TYPE
+    type: str = "unknown"
     operators: list[str] | None = None
     grain_tokens: dict[str, str] = Field(default_factory=dict)
 

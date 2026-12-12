@@ -26,7 +26,7 @@ CREDENTIAL_REQUIRED = "CREDENTIAL_REQUIRED"
 
 
 def router(service: QueryService, service_token: str | None) -> APIRouter:
-    routes = APIRouter(prefix=strings.ROUTE_QUERY)
+    routes = APIRouter(prefix="/query")
 
     def require_credential(authorization: str | None) -> None:
         expected = BEARER_PREFIX + (service_token or "")
@@ -40,7 +40,7 @@ def router(service: QueryService, service_token: str | None) -> APIRouter:
         require_credential(authorization)
         return service.submit_sql(build_id, request)
 
-    @routes.post(strings.ROUTE_AVAILABLE_DIMENSIONS, response_model=AvailableDimensionsView,
+    @routes.post("/available-dimensions", response_model=AvailableDimensionsView,
                  summary="发现指标组合的可用维度")
     def available_dimensions(
         request: AvailableDimensionsRequest, build_id: UUID,

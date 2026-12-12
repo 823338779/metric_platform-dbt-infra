@@ -4,8 +4,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from dbt_metricflow_service import constants as strings
-
 from ..application.builds import BuildService
 from ..models.builds import BuildRequest, BuildStatus, BuildView, ExecutionLogPage
 from ..models.contracts import Page
@@ -16,7 +14,7 @@ PREFIX = ""
 def router(service: BuildService) -> APIRouter:
     routes = APIRouter(prefix=PREFIX)
 
-    @routes.post(strings.ROUTE_BUILDS, response_model=BuildView, status_code=202, summary="提交异步 dbt 构建")
+    @routes.post("/builds", response_model=BuildView, status_code=202, summary="提交异步 dbt 构建")
     def submit(request: BuildRequest) -> BuildView:
         """提交仓库、分支、可选提交 SHA 和执行环境快照，返回 HTTP 202 和可用于跟踪进度的 `buildId`。
 
@@ -26,9 +24,9 @@ def router(service: BuildService) -> APIRouter:
         # FastAPI 已用 BuildRequest 校验请求体及 UUID 格式。HTTP 入口以固定服务身份记录提交来源。
         # BuildStore.accept 按幂等键复用原构建或写入一条排队中的构建。BuildService.submit 组装 202 响应。
         # Worker._slot 领取任务，BuildExecutor 执行 dbt；ON_SUCCESS 的部署由 DeploymentService.reconcile 处理。
-        return service.submit(request, strings.AUTH_SERVICE_IDENTITY)
+        return service.submit(request, "service")
 
-    @routes.get(strings.ROUTE_BUILDS, response_model=Page[BuildView], summary="列出环境的构建历史")
+    @routes.get("/builds", response_model=Page[BuildView], summary="列出环境的构建历史")
     def history(environmentId: UUID, repository: str | None = None, branchName: str | None = None,
                 buildStatus: BuildStatus | None = None, cursor: str | None = None,
                 limit: int = Query(default=50, ge=1, le=200)) -> Page[BuildView]:
@@ -37,14 +35,14 @@ def router(service: BuildService) -> APIRouter:
         """
         return service.list_by_environment(environmentId, repository, branchName, buildStatus, cursor, limit)
 
-    @routes.get(strings.ROUTE_BUILDS_BUILD_ID, response_model=BuildView, summary="查看单次构建的状态和结果")
+    @routes.get("/builds/{build_id}", response_model=BuildView, summary="查看单次构建的状态和结果")
     def get(build_id: UUID) -> BuildView:
         """按构建 ID 查看执行快照、实际提交 SHA、构建状态、当前阶段及错误摘要。
         `catalogAvailable` 表示该构建的目录是否可读，`initialDeployment` 给出随构建提交的部署尝试及其状态。
         """
         return service.get(build_id)
 
-    @routes.get(strings.ROUTE_BUILDS_BUILD_ID_EXECUTION_LOGS, response_model=ExecutionLogPage,
+    @routes.get("/builds/{build_id}/execution-logs", response_model=ExecutionLogPage,
                 summary="增量读取构建执行日志")
     def execution_logs(
         build_id: UUID, cursor: str | None = Query(default=None, max_length=4096),

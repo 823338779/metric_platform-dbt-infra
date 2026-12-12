@@ -50,16 +50,16 @@ class BuildRequest(Contract):
     idempotency_key: UUID = Field(description="调用方为每个新构建生成的全局唯一 UUID，重试时复用")
     origin: Origin | None = Field(default=None, description="调用方追溯标签")
 
-    _branch = field_validator(strings.BRANCH_NAME_FIELD)(validate_branch)
+    _branch = field_validator("branch_name")(validate_branch)
 
-    @field_validator(strings.REPOSITORY_FIELD)
+    @field_validator("repository")
     @classmethod
     def valid_repository(cls, value: str) -> str:
         parsed = urlsplit(value)
-        if (parsed.scheme not in {strings.HTTP_SCHEME, strings.HTTPS_SCHEME, strings.SSH_SCHEME} or not parsed.hostname
+        if (parsed.scheme not in {"http", "https", "ssh"} or not parsed.hostname
                 or parsed.password or parsed.query or parsed.fragment
                 or any(char.isspace() for char in value)
-                or parsed.scheme in {strings.HTTP_SCHEME, strings.HTTPS_SCHEME} and parsed.username):
+                or parsed.scheme in {"http", "https"} and parsed.username):
             raise ValueError(INVALID_REPOSITORY_URL_MESSAGE)
         return value
 

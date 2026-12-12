@@ -4,11 +4,9 @@ from typing import Annotated, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, TypeAdapter
 
-from dbt_metricflow_service import constants as strings
-
 
 class ConfigurationModel(BaseModel):
-    model_config = ConfigDict(extra=strings.EXTRA_FORBID, strict=True, populate_by_name=True, hide_input_in_errors=True)
+    model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True, hide_input_in_errors=True)
 
 
 class ExecutionInstance(ConfigurationModel):
@@ -32,12 +30,12 @@ NonemptyName: TypeAlias = Annotated[str, Field(min_length=1)]
 
 class DbtProfileOutput(BaseModel):
     # Adapter-specific options remain an open dbt extension boundary.
-    model_config = ConfigDict(extra=strings.EXTRA_ALLOW, strict=True, hide_input_in_errors=True)
+    model_config = ConfigDict(extra="allow", strict=True, hide_input_in_errors=True)
     type: NonemptyName
 
 
 class DbtProfile(BaseModel):
-    model_config = ConfigDict(extra=strings.EXTRA_ALLOW, strict=True, hide_input_in_errors=True)
+    model_config = ConfigDict(extra="allow", strict=True, hide_input_in_errors=True)
     target: NonemptyName
     outputs: Annotated[dict[NonemptyName, DbtProfileOutput], Field(min_length=1)]
 
@@ -68,7 +66,7 @@ class ServiceConfiguration(ConfigurationModel):
 
 class ExecutionProfileOutput(ConfigurationModel):
     type: str
-    schema_name: str = Field(alias=strings.DBT_SCHEMA_FIELD)
+    schema_name: str = Field(alias="schema")
     threads: int
     path: str | None = None
     host: str | None = None
@@ -88,6 +86,6 @@ class ExecutionProfile(ConfigurationModel):
 
 class DbtProjectProfile(BaseModel):
     # dbt owns the rest of dbt_project.yml; only profile selection is read here.
-    model_config = ConfigDict(extra=strings.EXTRA_IGNORE, strict=True, hide_input_in_errors=True)
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
     name: str | None = None
     profile: str | None = None

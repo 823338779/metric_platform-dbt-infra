@@ -29,8 +29,7 @@ from .threads import run_in_thread
 from .workspace import attempt_workspace
 
 SOURCE_BRANCH_MISSING: Final[str] = "source branch does not exist"
-PROJECT_DIRECTORY = strings.PROJECT_DIRECTORY
-ERROR_LEASE_LOST = strings.LEASE_LOST
+PROJECT_DIRECTORY = "project"
 MISSING_MANIFEST = "successful dbt build did not return a manifest"
 
 
@@ -92,7 +91,7 @@ class BuildExecutor:
             # 在租约仍有效时固定源码产物及摘要，供本次执行和后续重试复用。
             if not await run_in_thread(self.jobs.attach_input, job.build_id, job.lease_token, source,
                                      project_digest=digest):
-                raise ExecutionError(ERROR_LEASE_LOST, stopped=True)
+                raise ExecutionError(strings.LEASE_LOST, stopped=True)
             return job.model_copy(update={"input_set_id": source, "commit_sha": sha, "project_digest": digest})
         except (ValueError, OSError) as error:
             raise ExecutionError(strings.SOURCE_UNAVAILABLE, stopped=True) from error
@@ -101,7 +100,7 @@ class BuildExecutor:
         # 两类引擎都在取得共享串行锁后记录阶段并重新核对租约。
         valid = await run_in_thread(self.jobs.phase, job.build_id, job.lease_token, phase, external=external)
         if not valid:
-            raise ExecutionError(ERROR_LEASE_LOST, stopped=False)
+            raise ExecutionError(strings.LEASE_LOST, stopped=False)
 
     @staticmethod
     def _metadata(job: LeasedBuild) -> ArtifactMetadata:
@@ -117,9 +116,9 @@ class BuildExecutor:
 def _normalize_artifact_target(project: Path) -> None:
     # build 已按命令参数输出到 target；只同步执行副本，供封存和历史查询恢复。
     path = project / strings.DBT_PROJECT_FILE
-    configuration = NativeProject.model_validate(yaml.safe_load(path.read_text(encoding=strings.UTF8)))
+    configuration = NativeProject.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
     configuration.target_path = strings.TARGET_DIRECTORY
-    path.write_text(yaml.safe_dump(configuration.native_details(), sort_keys=False), encoding=strings.UTF8)
+    path.write_text(yaml.safe_dump(configuration.native_details(), sort_keys=False), encoding="utf-8")
 
 
 async def execute_build(
@@ -131,7 +130,7 @@ async def execute_build(
     )
     capture = ManifestCapture(settings.max_artifact_file_bytes)
     writer = ExecutionLogWriter(partial(
-        ExecutionLogStore(executor.jobs.db).append, job, strings.BUILDING, strings.DBT_BUILD_COMMAND,
+        ExecutionLogStore(executor.jobs.db).append, job, strings.BUILDING, "build",
     ))
 
     def build() -> bytes:

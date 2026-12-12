@@ -4,7 +4,6 @@ from collections.abc import Sequence
 
 from sqlalchemy import func, select
 
-from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.execution.logs import EngineLog
 
 from .entities import RuntimeExecutionLog
@@ -46,10 +45,10 @@ class ExecutionLogStore:
         after = 0
         if position is not None:
             if not position.isascii() or not position.isdecimal() or len(position) > 19:
-                raise ValueError(strings.INVALID_CURSOR_MESSAGE)
+                raise ValueError("invalid cursor")
             after = int(position)
             if after > MAX_LOG_ID:
-                raise ValueError(strings.INVALID_CURSOR_MESSAGE)
+                raise ValueError("invalid cursor")
         with self.db.session() as session:
             entities = session.scalars(select(RuntimeExecutionLog).where(
                 RuntimeExecutionLog.build_id == build_id, RuntimeExecutionLog.log_id > after,

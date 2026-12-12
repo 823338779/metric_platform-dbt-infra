@@ -94,7 +94,7 @@ class PolicyCatalog:
                 continue
             catalog, schema, identifier = relation
             result[node_id] = PolicyRelation(catalog=catalog, schema=schema, identifier=identifier, columns=dict(rows))
-        return json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode(strings.UTF8)
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def capture_policy_catalog(

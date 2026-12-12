@@ -28,23 +28,20 @@ T = TypeVar("T")
 # 锁属于整个服务进程，多个 Runtime 或事件循环也不能同时修改 dbt 全局状态。
 ENGINE_LOCK = threading.Lock()
 LOCK_POLL_SECONDS = 0.01
-UTF8 = strings.UTF8
+UTF8 = "utf-8"
 NEWLINE = "\n"
-PROJECT_ENV = strings.DBT_PROJECT_DIR
-PROFILES_ENV = strings.DBT_PROFILES_DIR
-LOG_LEVEL_ENV = strings.DBT_LOG_LEVEL
-LOG_LEVEL_FILE_ENV = strings.DBT_LOG_LEVEL_FILE
-NO_LOGGING = strings.DISABLED_LOG_LEVEL
+NO_LOGGING = "none"
 ENGINE_ENVIRONMENT_KEYS = (
-    PROJECT_ENV, PROFILES_ENV, strings.DBT_TARGET_PATH, strings.DBT_PLATFORM_SCHEMA, strings.DBT_TARGET,
-    strings.DBT_SEND_ANONYMOUS_USAGE_STATS, strings.PYTHONUTF8,
+    strings.DBT_PROJECT_DIR, strings.DBT_PROFILES_DIR, strings.DBT_TARGET_PATH,
+    strings.DBT_PLATFORM_SCHEMA, strings.DBT_TARGET,
+    strings.DBT_SEND_ANONYMOUS_USAGE_STATS, "PYTHONUTF8",
 )
 ENGINE_LOGGERS = (
-    strings.DBT_MODULE,
-    strings.DBT_COMMON_MODULE,
-    strings.DBT_METRICFLOW_MODULE,
-    strings.METRICFLOW_PACKAGE,
-    strings.METRICFLOW_SEMANTICS_MODULE,
+    "dbt",
+    "dbt_common",
+    "dbt_metricflow",
+    "metricflow",
+    "metricflow_semantics",
 )
 
 
@@ -124,7 +121,7 @@ def engine_environment(
     secrets.update(PROFILE_SECRETS.get())
     runtime_paths = {
         spelling
-        for name in (PROJECT_ENV, PROFILES_ENV, strings.DBT_TARGET_PATH)
+        for name in (strings.DBT_PROJECT_DIR, strings.DBT_PROFILES_DIR, strings.DBT_TARGET_PATH)
         if (path := environment.get(name))
         for spelling in (path, path.replace("\\", "/"), path.replace("\\", "\\\\"))
     }
@@ -169,8 +166,8 @@ def engine_environment(
         for name in ENGINE_ENVIRONMENT_KEYS:
             if name in environment:
                 os.environ[name] = environment[name]
-        os.environ[LOG_LEVEL_ENV] = NO_LOGGING
-        os.environ[LOG_LEVEL_FILE_ENV] = NO_LOGGING
+        os.environ[strings.DBT_LOG_LEVEL] = NO_LOGGING
+        os.environ[strings.DBT_LOG_LEVEL_FILE] = NO_LOGGING
         # 仅接管引擎命名空间，保持 HTTP/worker 等宿主日志配置不变。
         for name in ENGINE_LOGGERS:
             logger = logging.getLogger(name)

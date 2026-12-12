@@ -5,8 +5,6 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from dbt_metricflow_service import constants as strings
-
 from ..models.builds import BuildRequest
 from ..models.execution import ExecutionSnapshot
 
@@ -14,16 +12,16 @@ from ..models.execution import ExecutionSnapshot
 class StoredRecord(BaseModel):
     """数据库列快照；只接受已声明字段，不持有 ORM 会话。"""
 
-    model_config = ConfigDict(extra=strings.EXTRA_FORBID, from_attributes=True)
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
 class JobErrorDetail(StoredRecord):
     """脱敏执行诊断，保持引擎记录原有的 JSON 字段名称。"""
 
-    model_config = ConfigDict(extra=strings.EXTRA_FORBID, populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
     message: str | None = None
     type: str | None = None
-    external_outcome_unknown: bool | None = Field(default=None, alias=strings.EXTERNAL_OUTCOME_UNKNOWN_ALIAS)
+    external_outcome_unknown: bool | None = Field(default=None, alias="externalOutcomeUnknown")
     project: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -37,8 +35,8 @@ class ArtifactMetadata(StoredRecord):
     source_set_id: str | None = None
     source_commit_sha: str | None = None
     project_digest: str | None = None
-    toolchain_version: str | None = strings.DEFAULT_TOOLCHAIN_VERSION
-    format_version: str = strings.ARTIFACT_FORMAT_VERSION
+    toolchain_version: str | None = "1"
+    format_version: str = "1"
 
 
 class StoredExecutionLog(StoredRecord):

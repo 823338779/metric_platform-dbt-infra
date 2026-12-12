@@ -5,8 +5,6 @@ from uuid import UUID
 
 from pydantic import Field
 
-from dbt_metricflow_service import constants as strings
-
 from .contracts import Contract
 
 
@@ -24,10 +22,10 @@ class HealthView(Contract):
 
 class VersionsView(Contract):
     service: str
-    dbt_core: str = Field(alias=strings.DBT_CORE_PACKAGE)
-    dbt_starrocks: str = Field(alias=strings.DBT_STARROCKS_PACKAGE)
-    dbt_duckdb: str = Field(alias=strings.DBT_DUCKDB_PACKAGE)
-    dbt_metricflow: str = Field(alias=strings.DBT_METRICFLOW_PACKAGE)
+    dbt_core: str = Field(alias="dbt-core")
+    dbt_starrocks: str = Field(alias="dbt-starrocks")
+    dbt_duckdb: str = Field(alias="dbt-duckdb")
+    dbt_metricflow: str = Field(alias="dbt-metricflow")
     metricflow: str
 
 

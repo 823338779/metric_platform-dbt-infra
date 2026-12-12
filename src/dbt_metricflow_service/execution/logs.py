@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from dbt_metricflow_service import constants as strings
-
 if TYPE_CHECKING:
     from dbt_common.events.base_types import EventMsg
 
@@ -16,7 +14,7 @@ DATA_ATTRIBUTE = "data"
 NODE_INFO_ATTRIBUTE = "node_info"
 UNIQUE_ID_ATTRIBUTE = "unique_id"
 LEVEL_ATTRIBUTE = "level"
-NAME_ATTRIBUTE = strings.NAME_FIELD
+NAME_ATTRIBUTE = "name"
 CODE_ATTRIBUTE = "code"
 INVOCATION_ATTRIBUTE = "invocation_id"
 THREAD_ATTRIBUTE = "thread"

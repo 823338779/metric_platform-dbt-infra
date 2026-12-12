@@ -19,7 +19,6 @@ from dbt.exceptions import InvalidSelectorError
 from metricflow_semantic_interfaces.implementations.semantic_manifest import PydanticSemanticManifest
 from metricflow_semantics.model.dbt_manifest_parser import transform_dbt_generated_manifest
 
-from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.engines import InvalidDimensionsRequest
 from dbt_metricflow_service.engines.models import DataQueryResult
 from dbt_metricflow_service.engines.results import json_cell
@@ -90,12 +89,12 @@ class DbtClient:
         self, project: Path, profiles: Path, *, target: str | None = None,
         target_path: Path | None = None, callbacks: list[Callable[[EventMsg], None]] | None = None,
     ) -> DbtResult:
-        args = [strings.DBT_BUILD_COMMAND, strings.DBT_PROJECT_DIR_OPTION, str(project),
-                strings.DBT_PROFILES_DIR_OPTION, str(profiles)]
+        args = ["build", "--project-dir", str(project),
+                "--profiles-dir", str(profiles)]
         if target is not None:
-            args.extend([strings.DBT_TARGET_OPTION, target])
+            args.extend(["--target", target])
         if target_path is not None:
-            args.extend([strings.DBT_TARGET_PATH_OPTION, str(target_path)])
+            args.extend(["--target-path", str(target_path)])
         return self.invoke(args, callbacks=callbacks)
 
     def resource(self, resource_id: str) -> JsonObject:
@@ -104,8 +103,8 @@ class DbtClient:
     def lineage(self, selector: str, *, project: Path, profiles: Path) -> list[JsonObject]:
         """使用 dbt 图选择表达式和业务资源白名单，返回原生节点 JSON。"""
         result = self.invoke([
-            DBT_LIST, strings.DBT_PROJECT_DIR_OPTION, str(project), strings.DBT_PROFILES_DIR_OPTION, str(profiles),
-            f"{DBT_SELECT}={selector}", DBT_OUTPUT, strings.JSON_MODE,
+            DBT_LIST, "--project-dir", str(project), "--profiles-dir", str(profiles),
+            f"{DBT_SELECT}={selector}", DBT_OUTPUT, "json",
             DBT_RESOURCE_TYPE, *BUSINESS_RESOURCE_TYPES,
         ])
         if isinstance(result.exception, InvalidSelectorError):
@@ -130,9 +129,9 @@ class DbtClient:
 
     def preview(self, selector: str, *, project: Path, profiles: Path, limit: int) -> DataQueryResult:
         result = self.invoke([
-            DBT_SHOW, strings.DBT_PROJECT_DIR_OPTION, str(project), strings.DBT_PROFILES_DIR_OPTION, str(profiles),
+            DBT_SHOW, "--project-dir", str(project), "--profiles-dir", str(profiles),
             DBT_SELECT, selector, DBT_EXCLUDE, DBT_SEED_SELECTOR,
-            strings.ADMIN_LIMIT_OPTION, str(limit + 1), DBT_OUTPUT, strings.JSON_MODE,
+            "--limit", str(limit + 1), DBT_OUTPUT, "json",
         ])
         if not result.success:
             raise ValueError(PREVIEW_RESOURCE_UNAVAILABLE_MESSAGE) from result.exception
@@ -141,7 +140,7 @@ class DbtClient:
             raise InvalidDimensionsRequest(PREVIEW_RESOURCE_UNAVAILABLE_MESSAGE)
         table = results[0].agate_table
         columns = [
-            ResultColumn(name=name, type=type(table[0][index]).__name__ if table.rows else strings.UNKNOWN_VALUE_TYPE)
+            ResultColumn(name=name, type=type(table[0][index]).__name__ if table.rows else "unknown")
             for index, name in enumerate(table.column_names)
         ]
         rows = [[json_cell(cell) for cell in row] for row in table.rows[:limit]]

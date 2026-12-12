@@ -37,9 +37,9 @@ INVALID_GC_OPTIONS: Final[str] = "GC age and limit are invalid"
 RETAIN_DEPLOYMENT = "retain-deployment"
 ENVIRONMENT_OPTION = "--environment"
 INIT_DB = "init-db"
-RECONCILE = strings.ADMIN_RECONCILE_ATTEMPT_COMMAND
+RECONCILE = "reconcile-attempt"
 GC = "gc"
-BUILD = strings.ADMIN_BUILD_COMMAND
+BUILD = "build"
 SQL_ATTEMPT = "SELECT lease_token,state FROM runtime_attempt WHERE attempt_id=%s"
 SQL_GC = """SELECT set_id FROM runtime_artifact_set
  WHERE created_at < clock_timestamp() - %s * interval '1 hour' ORDER BY created_at LIMIT %s"""
@@ -81,7 +81,7 @@ def _json(path: Path, maximum: int) -> JsonObject | list[JsonValue]:
     # 控制文件不会作为产物保存，读取前仍校验链接与长度。
     if any(_is_link(item) for item in (path, *path.parents)):
         raise ValueError(LINKED_INPUT_FORBIDDEN)
-    with path.open(strings.BINARY_READ_MODE) as stream:
+    with path.open("rb") as stream:
         content = stream.read(maximum + 1)
     if len(content) > maximum:
         raise ValueError(JSON_INPUT_TOO_LARGE)
@@ -105,20 +105,20 @@ def reconcile_attempt(db: Database, attempt_id: str, *, confirm_external_stopped
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=ADMIN_DESCRIPTION)
-    commands = parser.add_subparsers(dest=strings.ADMIN_COMMAND_DESTINATION, required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(INIT_DB)
     retention = commands.add_parser(RETAIN_DEPLOYMENT)
     retention.add_argument(ENVIRONMENT_OPTION, type=UUID, required=True)
     build = commands.add_parser(BUILD)
-    build.add_argument(strings.ADMIN_FILE_OPTION, type=Path, required=True)
+    build.add_argument("--file", type=Path, required=True)
     reconcile = commands.add_parser(RECONCILE)
-    reconcile.add_argument(strings.ADMIN_ATTEMPT_ID_ARGUMENT)
+    reconcile.add_argument("attempt_id")
     reconcile.add_argument(
-        strings.ADMIN_CONFIRM_EXTERNAL_STOPPED_OPTION, action=strings.ADMIN_STORE_TRUE_ACTION, required=True
+        "--confirm-external-stopped", action="store_true", required=True
     )
     gc = commands.add_parser(GC)
-    gc.add_argument(strings.ADMIN_OLDER_THAN_HOURS_OPTION, type=int, default=24)
-    gc.add_argument(strings.ADMIN_LIMIT_OPTION, type=int, default=100)
+    gc.add_argument("--older-than-hours", type=int, default=24)
+    gc.add_argument("--limit", type=int, default=100)
     args = parser.parse_args(argv)
     # 管理操作与服务启动读取同一配置，避免初始化和运行连接到不同数据库。
     settings = Settings.from_file()
@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> None:
                 service = BuildService(BuildStore(db), settings.toolchain_version or current_toolchain(),
                                        settings)
                 request = BuildRequest.model_validate(_json(args.file, settings.max_artifact_file_bytes))
-                result = service.submit(request, strings.ADMIN_IDENTITY)
+                result = service.submit(request, "admin")
             elif args.command == RETAIN_DEPLOYMENT:
                 result = RetentionResult(build_id=UUID(DeploymentStore(db).retain_current(str(args.environment))))
             elif args.command == RECONCILE:
@@ -161,5 +161,5 @@ def main(argv: list[str] | None = None) -> None:
         db.close()
 
 
-if __name__ == strings.MODULE_ENTRYPOINT:
+if __name__ == "__main__":
     main()

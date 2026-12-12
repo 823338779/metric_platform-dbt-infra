@@ -96,7 +96,7 @@ class ManifestCapture:
         for key in MANIFEST_MAPS:
             if payload.get(key) == {}:
                 del payload[key]
-        content = json.dumps(payload, cls=JSONEncoder, ensure_ascii=False, separators=(",", ":")).encode(strings.UTF8)
+        content = json.dumps(payload, cls=JSONEncoder, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(content) > self.max_file_bytes:
             raise ValueError(MANIFEST_TOO_LARGE)
         self._manifest = manifest
@@ -123,7 +123,7 @@ class ManifestCapture:
         content = self.content
         config = NativeProject.model_validate(yaml.safe_load((project / strings.DBT_PROJECT_FILE).read_bytes()))
         target = config.target_path or strings.TARGET_DIRECTORY
-        path = f"{target}/{strings.MANIFEST_FILE}"
+        path = f"{target}/manifest.json"
         # 两份内存产物和格式标记在同一事务封存，仓库同名文件无法覆盖实际列目录。
         memory_files = {path: content}
         if policy_catalog is not None:

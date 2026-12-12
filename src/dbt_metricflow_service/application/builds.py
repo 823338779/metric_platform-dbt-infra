@@ -23,7 +23,7 @@ from .deployments import attempt_view
 from .errors import ServiceError
 
 INCOMPLETE_EXECUTION_MESSAGE: Final = "engine execution did not complete"
-MISSING_BUILD_MESSAGE: Final = strings.BUILD_NOT_FOUND_MESSAGE
+MISSING_BUILD_MESSAGE: Final = "build does not exist"
 
 
 class BuildService:

@@ -70,32 +70,32 @@ SOURCE = strings.SOURCE
 EXECUTION = strings.EXECUTION
 STAGING = strings.STAGING
 SEALED = strings.SEALED
-RAW = strings.RAW_CODEC
-GZIP = strings.GZIP_CODEC
-UTF8 = strings.UTF8
-DEFAULT_MEDIA_TYPE = strings.BINARY_MEDIA_TYPE
+RAW = "raw"
+GZIP = "gzip"
+UTF8 = "utf-8"
+DEFAULT_MEDIA_TYPE = "application/octet-stream"
 PROJECT_FILE = strings.DBT_PROJECT_FILE
 TARGET_DIRECTORY = strings.TARGET_DIRECTORY
 ROOT_FILES = frozenset(
-    {PROJECT_FILE, strings.PACKAGES_FILE, strings.DEPENDENCIES_FILE, strings.PACKAGE_LOCK_FILE, strings.SELECTORS_FILE}
+    {PROJECT_FILE, "packages.yml", "dependencies.yml", "package-lock.yml", "selectors.yml"}
 )
 EXCLUDED_PARTS = frozenset(
     {
-        strings.GIT_DIRECTORY,
-        strings.VENV_DIRECTORY,
-        strings.PYTHON_CACHE_DIRECTORY,
-        strings.PYTEST_CACHE_DIRECTORY,
-        strings.RUFF_CACHE_DIRECTORY,
-        strings.LOGS_DIRECTORY,
+        ".git",
+        ".venv",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        "logs",
         strings.DBT_PROFILES_FILE,
-        strings.PARTIAL_PARSE_FILE,
-        strings.REQUEST_FILE,
-        strings.PROJECT_PATH_FILE,
-        strings.ENV_FILE,
+        "partial_parse.msgpack",
+        "request.json",
+        "project-path.json",
+        ".env",
     }
 )
 TARGET_FILES = frozenset({
-    strings.MANIFEST_FILE, strings.SEMANTIC_MANIFEST_FILE, strings.CATALOG_FILE,
+    "manifest.json", "semantic_manifest.json", "catalog.json",
 })
 DELETING = strings.DELETING
 LIVE_ATTEMPT_STATES = (strings.EXECUTING, strings.EXPIRED_UNCONFIRMED)
@@ -104,9 +104,9 @@ LIVE_ATTEMPT_STATES = (strings.EXECUTING, strings.EXPIRED_UNCONFIRMED)
 class ArtifactProject(NativeProject):
     """dbt projection with the artifact capture defaults kept explicit."""
 
-    docs_paths: list[str] = Field(default_factory=list, alias=strings.DBT_DOCS_PATHS_FIELD)
-    asset_paths: list[str] = Field(default_factory=list, alias=strings.DBT_ASSET_PATHS_FIELD)
-    target_path: str = Field(default=TARGET_DIRECTORY, alias=strings.DBT_TARGET_PATH_FIELD)
+    docs_paths: list[str] = Field(default_factory=list, alias="docs-paths")
+    asset_paths: list[str] = Field(default_factory=list, alias="asset-paths")
+    target_path: str = Field(default=TARGET_DIRECTORY, alias="target-path")
 
 
 def _relative(value: str) -> PurePosixPath:
@@ -164,7 +164,7 @@ def _files(directory: Path, kind: str, max_file_bytes: int) -> list[tuple[str, P
     config = ArtifactProject.model_validate(yaml.safe_load(config_path.read_bytes()))
     inputs = set(ROOT_FILES)
     # 与 Git 读取一致，把工程内本地依赖也纳入可重启源码快照。
-    for filename in (strings.PACKAGES_FILE, strings.DEPENDENCIES_FILE):
+    for filename in ("packages.yml", "dependencies.yml"):
         dependency_file = root / filename
         if dependency_file.is_file():
             if dependency_file.stat().st_size > max_file_bytes or _is_link(dependency_file):
@@ -301,7 +301,7 @@ class ArtifactStore:
                 if item.relative_path in memory_files:
                     content = memory_files[item.relative_path]
                 else:
-                    with item.path.open(strings.BINARY_READ_MODE) as stream:
+                    with item.path.open("rb") as stream:
                         content = stream.read(self.max_file_bytes + 1)
                 if len(content) != item.raw_size:
                     raise ValueError(ARTIFACT_CHANGED_MESSAGE)
@@ -353,7 +353,7 @@ class ArtifactStore:
         relative_path = _relative(relative_path).as_posix()
         with self.database.session() as session:
             metadata = entity_record(
-                session.get(ArtifactSet, set_id, with_for_update={strings.SQLALCHEMY_READ_LOCK_OPTION: True}),
+                session.get(ArtifactSet, set_id, with_for_update={"read": True}),
                 StoredArtifactSet,
             )
             if metadata is None or metadata.state != SEALED:
@@ -375,7 +375,7 @@ class ArtifactStore:
             raise ValueError(NONEMPTY_ARTIFACT_DESTINATION_MESSAGE)
         with self.database.session() as session:
             metadata = entity_record(
-                session.get(ArtifactSet, set_id, with_for_update={strings.SQLALCHEMY_READ_LOCK_OPTION: True}),
+                session.get(ArtifactSet, set_id, with_for_update={"read": True}),
                 StoredArtifactSet,
             )
             if metadata is None or metadata.state != SEALED:
@@ -387,7 +387,7 @@ class ArtifactStore:
             for row in files:
                 target = destination.joinpath(*_relative(row.relative_path).parts)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with target.open(strings.EXCLUSIVE_BINARY_WRITE_MODE) as stream:
+                with target.open("xb") as stream:
                     stream.write(_decode(row, self.max_file_bytes))
                 if row.executable:
                     target.chmod(target.stat().st_mode | stat.S_IXUSR)
@@ -398,7 +398,7 @@ class ArtifactStore:
             with self.database.session() as session:
                 return self.delete_in_transaction(session, set_id)
         except IntegrityError as error:
-            if error.orig.pgcode == strings.POSTGRES_FOREIGN_KEY_VIOLATION:
+            if error.orig.pgcode == "23503":
                 return False
             raise
 

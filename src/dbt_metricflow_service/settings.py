@@ -34,17 +34,12 @@ AMBIGUOUS_PROFILE_CONFIGURATION: Final[str] = "配置文件不能同时指定 DB
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_PROFILES_DIR = strings.PROFILES_DIRECTORY
+DEFAULT_PROFILES_DIR = "profiles"
 DEFAULT_MAX_OUTPUT_BYTES = 1_048_576
-MAX_OUTPUT_BYTES_ENV = strings.MAX_OUTPUT_BYTES
 # 默认启动文件独立于调用者的工作目录，部署时可用环境变量替换。
-CONFIG_FILE_ENV = strings.SERVICE_CONFIG_FILE
-DEFAULT_CONFIG_FILE = Path(__file__).resolve().parents[2] / strings.CONFIG_DIRECTORY / strings.SERVICE_CONFIG_FILE_NAME
-UTF8 = strings.UTF8
-PROFILES_DIR_KEY = strings.DBT_PROFILES_DIR
-PROFILES_FILENAME = strings.DBT_PROFILES_FILE
-GENERATED_PROFILES_DIR = strings.PROFILES_DIRECTORY
-WRITE_MODE = strings.BINARY_WRITE_MODE
+DEFAULT_CONFIG_FILE = Path(__file__).resolve().parents[2] / "config" / "service.yaml"
+UTF8 = "utf-8"
+GENERATED_PROFILES_DIR = "profiles"
 EXECUTION_INSTANCES = strings.EXECUTION_INSTANCES
 EXECUTION_CREDENTIALS = strings.EXECUTION_CREDENTIALS
 
@@ -60,13 +55,13 @@ def _materialize_profiles(profiles: DbtProfiles, temp_root: Path) -> Path:
     # 内容变化使用新目录，避免管理命令或另一实例改写正在执行任务的连接配置。
     directory = temp_root / GENERATED_PROFILES_DIR / hashlib.sha256(content).hexdigest()
     directory.mkdir(parents=True, exist_ok=True)
-    destination = directory / PROFILES_FILENAME
+    destination = directory / strings.DBT_PROFILES_FILE
     if destination.exists() and destination.read_bytes() == content:
         return directory
     # 同目录临时文件原子替换，防止并发加载时 dbt 读取半写入的 YAML。
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode=WRITE_MODE, dir=directory, delete=False) as stream:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=directory, delete=False) as stream:
             temporary = Path(stream.name)
             stream.write(content)
         temporary.replace(destination)
@@ -87,7 +82,7 @@ class Settings:
     # 启用 PostgreSQL 运行时的连接信息；repr 不包含凭据。
     database_url: str | None = field(default=None, repr=False)
     # 可丢弃的实例本地工作目录，不作为持久产物定位符。
-    temp_root: Path = Path(strings.RUNTIME_TEMP_DIRECTORY)
+    temp_root: Path = Path("runtime-tmp")
     # 本机同时执行的任务数。
     worker_concurrency: int = 2
     # 数据库租约有效期及续租间隔，单位秒。
@@ -100,7 +95,7 @@ class Settings:
     max_artifact_file_bytes: int = 64 * 1024 * 1024
     max_artifact_bytes: int = 256 * 1024 * 1024
     # HTTP 服务监听地址与端口，不影响管理命令的数据库连接。
-    server_host: str = strings.LISTEN_HOST
+    server_host: str = "0.0.0.0"
     server_port: int = 8000
 
     # 指标平台到本服务的凭据，禁止进入日志对象表示。
@@ -114,12 +109,12 @@ class Settings:
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
-            strings.EXECUTION_INSTANCES_FIELD,
+            "execution_instances",
             EXECUTION_INSTANCES_ADAPTER.validate_python(self.execution_instances),
         )
         object.__setattr__(
             self,
-            strings.EXECUTION_CREDENTIALS_FIELD,
+            "execution_credentials",
             EXECUTION_CREDENTIALS_ADAPTER.validate_python(self.execution_credentials),
         )
         # 监听配置错误应在创建服务前暴露。
@@ -138,7 +133,9 @@ class Settings:
         """服务和管理命令共享启动文件，环境变量覆盖文件中的配置。"""
         # 显式文件优先于环境变量选择的文件，未指定时加载仓库默认文件。
         selected = (
-            config_file if config_file is not None else Path(os.getenv(CONFIG_FILE_ENV, str(DEFAULT_CONFIG_FILE)))
+            config_file
+            if config_file is not None
+            else Path(os.getenv(strings.SERVICE_CONFIG_FILE, str(DEFAULT_CONFIG_FILE)))
         )
         return cls.from_environment(config_file=selected)
 
@@ -184,17 +181,19 @@ class Settings:
             execution_instances=instances,
             execution_credentials=credentials,
             profiles_dir=path(strings.DBT_PROFILES_DIR, config.DBT_PROFILES_DIR, DEFAULT_PROFILES_DIR),
-            max_output_bytes=int(value(MAX_OUTPUT_BYTES_ENV, config.MAX_OUTPUT_BYTES, str(DEFAULT_MAX_OUTPUT_BYTES))),
+            max_output_bytes=int(
+                value(strings.MAX_OUTPUT_BYTES, config.MAX_OUTPUT_BYTES, str(DEFAULT_MAX_OUTPUT_BYTES)),
+            ),
             database_url=value(strings.SERVICE_DATABASE_URL, config.SERVICE_DATABASE_URL) or None,
-            temp_root=path(strings.SERVICE_TEMP_ROOT, config.SERVICE_TEMP_ROOT, strings.RUNTIME_TEMP_DIRECTORY),
+            temp_root=path(strings.SERVICE_TEMP_ROOT, config.SERVICE_TEMP_ROOT, "runtime-tmp"),
             worker_concurrency=int(
-                value(strings.WORKER_CONCURRENCY, config.WORKER_CONCURRENCY, strings.DEFAULT_WORKER_CONCURRENCY)
+                value(strings.WORKER_CONCURRENCY, config.WORKER_CONCURRENCY, "2")
             ),
             lease_seconds=int(
-                value(strings.JOB_LEASE_SECONDS, config.JOB_LEASE_SECONDS, strings.DEFAULT_LEASE_SECONDS)
+                value(strings.JOB_LEASE_SECONDS, config.JOB_LEASE_SECONDS, "90")
             ),
             heartbeat_seconds=int(
-                value(strings.JOB_HEARTBEAT_SECONDS, config.JOB_HEARTBEAT_SECONDS, strings.DEFAULT_HEARTBEAT_SECONDS)
+                value(strings.JOB_HEARTBEAT_SECONDS, config.JOB_HEARTBEAT_SECONDS, "15")
             ),
             toolchain_version=value(strings.SERVICE_TOOLCHAIN_VERSION, config.SERVICE_TOOLCHAIN_VERSION) or None,
             max_result_bytes=int(value(strings.MAX_RESULT_BYTES, config.MAX_RESULT_BYTES, str(8 * 1024 * 1024))),
@@ -208,10 +207,10 @@ class Settings:
             max_artifact_bytes=int(
                 value(strings.MAX_ARTIFACT_BYTES, config.MAX_ARTIFACT_BYTES, str(256 * 1024 * 1024))
             ),
-            server_host=value(strings.SERVICE_HOST, config.SERVICE_HOST, strings.LISTEN_HOST),
-            server_port=int(value(strings.SERVICE_PORT, config.SERVICE_PORT, strings.DEFAULT_PORT)),
+            server_host=value(strings.SERVICE_HOST, config.SERVICE_HOST, "0.0.0.0"),
+            server_port=int(value(strings.SERVICE_PORT, config.SERVICE_PORT, "8000")),
         )
         # 显式环境变量可切换到外部 profile；仅在全部服务参数校验完成后生成文件。
-        if profiles is not None and PROFILES_DIR_KEY not in os.environ:
+        if profiles is not None and strings.DBT_PROFILES_DIR not in os.environ:
             settings = replace(settings, profiles_dir=_materialize_profiles(profiles, settings.temp_root))
         return settings

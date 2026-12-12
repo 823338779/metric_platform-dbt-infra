@@ -20,10 +20,10 @@ from .paging import HISTORY_CURSOR_VERSION, read_cursor, write_cursor
 from .rows import entity_record
 
 CURSOR_TIMESTAMP_OFFSET_MESSAGE: Final = "cursor timestamp requires an offset"
-INVALID_CURSOR_MESSAGE: Final = strings.INVALID_CURSOR_MESSAGE
+INVALID_CURSOR_MESSAGE: Final = "invalid cursor"
 
-JSON_MODE = strings.JSON_MODE
-PROJECT_PREFIX = strings.ENGINE_IDEMPOTENCY_PREFIX
+JSON_MODE = "json"
+PROJECT_PREFIX = "engine:"
 
 
 class BuildStore:

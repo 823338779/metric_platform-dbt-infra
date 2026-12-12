@@ -69,7 +69,7 @@ def _literal(value: JsonValue | Decimal | date | datetime) -> str:
     """只接受可安全序列化的标量值，SQL 字符串按 SQL 标准转义。"""
 
     if isinstance(value, bool):
-        return strings.TRUE if value else strings.FALSE
+        return "TRUE" if value else "FALSE"
     if isinstance(value, (int, float, Decimal)):
         return str(value)
     if isinstance(value, (str, date, datetime)):
@@ -80,7 +80,7 @@ def _literal(value: JsonValue | Decimal | date | datetime) -> str:
 def _where_constraints(request: CompiledQuery) -> list[str]:
     constraints = []
     for item in request.filters:
-        if item.operator == strings.IN:
+        if item.operator == "IN":
             if not isinstance(item.value, list) or not 1 <= len(item.value) <= 100:
                 raise ValueError(IN_FILTER_LIMIT_MESSAGE)
             literal = "(" + ", ".join(_literal(value) for value in item.value) + ")"
@@ -97,7 +97,7 @@ def _where_constraints(request: CompiledQuery) -> list[str]:
 
 
 def _group_by_parameter(path: ResolvedBoundPath) -> GroupByQueryParameter:
-    if path.dimension_type == strings.TIME_DIMENSION_TYPE:
+    if path.dimension_type == "time":
         return TimeDimensionParameter(name=path.token, grain=path.grain)
     return DimensionOrEntityParameter(name=path.token)
 
@@ -248,9 +248,9 @@ class MetricFlowClient:
 
 METRIC_SELECTION_INVALID_MESSAGE: Final[str] = '指标不存在或为空'
 
-ALLOWED_OPERATORS = frozenset({"=", "!=", ">", ">=", "<", "<=", strings.IN})
-TIME_TYPE = strings.TIME_DIMENSION_TYPE
-METRIC_TIME = strings.METRIC_TIME
+ALLOWED_OPERATORS = frozenset({"=", "!=", ">", ">=", "<", "<=", "IN"})
+TIME_TYPE = "time"
+METRIC_TIME = "metric_time"
 PATH_SEPARATOR = "__"
 
 
@@ -280,7 +280,7 @@ def available_dimensions(engine: MetricFlowEngine, metrics: tuple[str, ...]) -> 
             dimension.semantic_model_reference.semantic_model_name
             if dimension.semantic_model_reference is not None else None
         ),
-        type=getattr(dimension.type, strings.VALUE_FIELD, str(dimension.type)),
+        type=getattr(dimension.type, "value", str(dimension.type)),
     ) for dimension in engine.list_dimensions(metric_names=list(metrics))]
     verified = {METRIC_TIME: _verified_grains(engine, metrics, METRIC_TIME)}
     for dimension in dimensions:

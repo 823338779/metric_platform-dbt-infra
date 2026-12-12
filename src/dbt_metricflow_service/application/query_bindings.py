@@ -12,7 +12,7 @@ def _resolve(selected: SelectedDimension, options: dict[str, ResolvedDimension])
     dimension = options.get(selected.option_id)
     if dimension is None or selected.grain is not None and selected.grain not in dimension.grain_tokens:
         raise ServiceError(strings.INVALID_DIMENSION_OPTION, "option or grain belongs to another selection")
-    if dimension.option.dimension_type == strings.TIME_DIMENSION_TYPE and selected.grain is None:
+    if dimension.option.dimension_type == "time" and selected.grain is None:
         raise ServiceError(strings.INVALID_DIMENSION_OPTION, "bound queries require an explicit time grain")
     token = dimension.grain_tokens[selected.grain] if selected.grain else dimension.token
     return ResolvedBoundPath(token=token, dimension_type=dimension.option.dimension_type, grain=selected.grain)

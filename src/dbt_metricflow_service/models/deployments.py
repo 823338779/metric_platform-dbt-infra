@@ -23,11 +23,11 @@ class DeploymentStatus(StrEnum):
 
 class DeploymentKey(Contract):
     repository: str = Field(description="规范仓库地址")
-    environment: str = Field(alias=strings.ENVIRONMENT_ID_ALIAS, description="调用方环境 UUID")
+    environment: str = Field(alias="environmentId", description="调用方环境 UUID")
     branch_name: str = Field(description="目标分支短名")
-    _branch = field_validator(strings.BRANCH_NAME_FIELD)(validate_branch)
+    _branch = field_validator("branch_name")(validate_branch)
 
-    @field_validator(strings.ENVIRONMENT_FIELD)
+    @field_validator("environment")
     @classmethod
     def valid_environment(cls, value: str) -> str:
         return str(UUID(value))

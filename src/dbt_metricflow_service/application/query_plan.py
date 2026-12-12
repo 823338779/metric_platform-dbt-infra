@@ -30,10 +30,10 @@ def resolve_dimensions(
 ) -> dict[str, ResolvedDimension]:
     entries = [entry.model_copy(deep=True) for entry in native.dimensions]
     time_tokens = {entry.granularity: entry.token for entry in native.time_dimensions}
-    metric_time = next((entry for entry in entries if entry.name == strings.METRIC_TIME), None)
+    metric_time = next((entry for entry in entries if entry.name == "metric_time"), None)
     if metric_time is None and time_tokens:
-        metric_time = NativeDimension(token=next(iter(time_tokens.values())), name=strings.METRIC_TIME,
-                                      type=strings.TIME_DIMENSION_TYPE, operators=[])
+        metric_time = NativeDimension(token=next(iter(time_tokens.values())), name="metric_time",
+                                      type="time", operators=[])
         entries.append(metric_time)
     if metric_time is not None:
         metric_time.grain_tokens = {**time_tokens, **metric_time.grain_tokens}
@@ -44,7 +44,7 @@ def resolve_dimensions(
         if option_id in resolved:
             continue
         label = entry.name or entry.token
-        if "__" in entry.token and entry.name != strings.METRIC_TIME:
+        if "__" in entry.token and entry.name != "metric_time":
             label += "（" + " → ".join(entry.token.split("__")[:-1]) + "）"
         option = DimensionOption(
             option_id=option_id, name=entry.name, semantic_model_name=entry.semantic_model_name,

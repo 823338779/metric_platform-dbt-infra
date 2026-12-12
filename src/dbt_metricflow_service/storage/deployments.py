@@ -23,10 +23,9 @@ from .retention import PENDING_STATUSES, retain_deployment
 from .rows import entity_record
 
 INVALID_CURSOR_IDENTITY_MESSAGE: Final = "invalid cursor identity"
-INVALID_CURSOR_MESSAGE: Final = strings.INVALID_CURSOR_MESSAGE
+INVALID_CURSOR_MESSAGE: Final = "invalid cursor"
 
-BUILD_OPERATION = strings.BUILD
-BUILD_KEY_PREFIX = strings.BUILD_IDEMPOTENCY_PREFIX
+BUILD_KEY_PREFIX = "build:"
 SUCCEEDED = strings.SUCCEEDED
 PENDING = strings.PENDING
 WAITING_FOR_BUILD = strings.WAITING_FOR_BUILD
@@ -90,7 +89,7 @@ class DeploymentStore:
             caller=build.caller,
             idempotency_key=BUILD_KEY_PREFIX + build.build_id,
             deployment_status=PENDING if build.build_status == SUCCEEDED else WAITING_FOR_BUILD,
-            operation=BUILD_OPERATION,
+            operation=strings.BUILD,
         )
         session.add(attempt)
         session.flush()
@@ -105,7 +104,7 @@ class DeploymentStore:
         with self.db.session() as session:
             rows = session.scalars(select(DeploymentAttempt).where(
                 DeploymentAttempt.build_id.in_(build_ids),
-                DeploymentAttempt.operation == BUILD_OPERATION,
+                DeploymentAttempt.operation == strings.BUILD,
                 DeploymentAttempt.idempotency_key == func.concat(BUILD_KEY_PREFIX, DeploymentAttempt.build_id),
             ))
             return {row.build_id: entity_record(row, StoredDeploymentAttempt) for row in rows}
@@ -244,7 +243,7 @@ class DeploymentStore:
                 .values(last_checked_at=func.clock_timestamp())
                 .returning(DeploymentAttempt)
             )
-            rows = session.scalars(statement, execution_options={strings.SQLALCHEMY_SYNCHRONIZE_SESSION_OPTION: False})
+            rows = session.scalars(statement, execution_options={"synchronize_session": False})
             return [entity_record(row, StoredDeploymentAttempt) for row in rows]
 
     def list(
@@ -255,9 +254,9 @@ class DeploymentStore:
         after = read_cursor(scope, cursor, limit, version=HISTORY_CURSOR_VERSION)
         columns = (
             DeploymentAttempt.created_at,
-            DeploymentAttempt.repository.collate(strings.POSTGRES_C_COLLATION),
-            DeploymentAttempt.environment.collate(strings.POSTGRES_C_COLLATION),
-            DeploymentAttempt.branch_name.collate(strings.POSTGRES_C_COLLATION),
+            DeploymentAttempt.repository.collate("C"),
+            DeploymentAttempt.environment.collate("C"),
+            DeploymentAttempt.branch_name.collate("C"),
             DeploymentAttempt.generation,
         )
         statement = select(DeploymentAttempt).where(DeploymentAttempt.repository == repository)

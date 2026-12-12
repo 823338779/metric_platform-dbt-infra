@@ -20,12 +20,11 @@ from ..settings import Settings
 
 INVALID_DBT_PROFILE_NAME_MESSAGE: Final[str] = 'invalid dbt profile name'
 
-UTF8 = strings.UTF8
+UTF8 = "utf-8"
 STARROCKS, POSTGRES, DUCKDB = strings.STARROCKS_ADAPTER, strings.POSTGRES_ADAPTER, strings.DUCKDB_ADAPTER
 PROFILES_FILE, PROJECT_FILE = strings.DBT_PROFILES_FILE, strings.DBT_PROJECT_FILE
-TARGET_UNVERIFIED = strings.EXECUTION_TARGET_UNVERIFIED
 CREDENTIAL_UNAVAILABLE = strings.CREDENTIAL_UNAVAILABLE
-PROFILE_PATTERN = re.compile(strings.IDENTIFIER_PATTERN)
+PROFILE_PATTERN = re.compile("[A-Za-z_][A-Za-z0-9_]*\\Z")
 # 将当前 profile 的凭据传给日志脱敏边界，不依赖进程环境变量。
 PROFILE_SECRETS: ContextVar[tuple[str, ...]] = ContextVar("profile_secrets", default=())
 
@@ -44,16 +43,16 @@ def validate_execution_target(snapshot: ExecutionSnapshot, settings: Settings) -
     target = snapshot.connection
     allowed = settings.execution_instances.get(target.instance_id)
     if allowed is None or allowed.type != target.type:
-        raise ExecutionConfigurationError(TARGET_UNVERIFIED)
+        raise ExecutionConfigurationError(strings.EXECUTION_TARGET_UNVERIFIED)
     if target.type == DUCKDB:
         path = Path(target.path or "")
         if (not path.is_absolute() or str(path.resolve()) != str(Path((allowed.path or "")).resolve())
                 or snapshot.catalog != path.stem or target.host is not None or target.port is not None):
-            raise ExecutionConfigurationError(TARGET_UNVERIFIED)
+            raise ExecutionConfigurationError(strings.EXECUTION_TARGET_UNVERIFIED)
     elif (not target.host or target.host.lower().rstrip(".") not in
           [host.lower().rstrip(".") for host in allowed.hosts]
           or target.port != allowed.port or target.path is not None):
-        raise ExecutionConfigurationError(TARGET_UNVERIFIED)
+        raise ExecutionConfigurationError(strings.EXECUTION_TARGET_UNVERIFIED)
 
 
 @contextmanager
@@ -93,12 +92,12 @@ def materialized_profile(
             yaml.safe_load((project / PROJECT_FILE).read_text(encoding=UTF8)),
         )
         profile_name = (
-            configuration.profile if strings.DBT_PROFILE_FIELD in configuration.model_fields_set else configuration.name
+            configuration.profile if "profile" in configuration.model_fields_set else configuration.name
         )
     if not isinstance(profile_name, str) or not PROFILE_PATTERN.fullmatch(profile_name):
         raise ValueError(INVALID_DBT_PROFILE_NAME_MESSAGE)
     root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=strings.PROFILE_TEMP_PREFIX, dir=root) as name:
+    with tempfile.TemporaryDirectory(prefix="execution-profile-", dir=root) as name:
         directory = Path(name)
         profile = ExecutionProfile(target=SNAPSHOT_TARGET, outputs={SNAPSHOT_TARGET: output})
         configuration = {profile_name: profile.model_dump(by_alias=True, exclude_unset=True)}

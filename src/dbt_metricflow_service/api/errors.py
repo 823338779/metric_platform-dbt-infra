@@ -26,7 +26,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ServiceError)
     async def application_error(request: Request, error: ServiceError) -> JSONResponse:
         return JSONResponse(
-            ErrorResponse(error=error.error).model_dump(mode=strings.JSON_MODE, by_alias=True),
+            ErrorResponse(error=error.error).model_dump(mode="json", by_alias=True),
             status_code=error.status,
         )
 
@@ -56,7 +56,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 def response(status: int, code: str, message: str, retryable: bool=False) -> JSONResponse:
     return JSONResponse(
         ErrorResponse(error=ErrorView(code=code, message=message, retryable=retryable)).model_dump(
-            mode=strings.JSON_MODE, by_alias=True,
+            mode="json", by_alias=True,
         ),
         status_code=status,
     )

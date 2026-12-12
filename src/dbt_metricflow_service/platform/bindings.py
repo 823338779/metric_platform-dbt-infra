@@ -36,33 +36,33 @@ DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 ROOT_INPUTS = frozenset(
     {
         strings.DBT_PROJECT_FILE,
-        strings.PACKAGES_FILE,
-        strings.PACKAGE_LOCK_FILE,
-        strings.DEPENDENCIES_FILE,
-        strings.SELECTORS_FILE,
+        "packages.yml",
+        "package-lock.yml",
+        "dependencies.yml",
+        "selectors.yml",
     }
 )
 INPUT_DIRECTORIES = frozenset(
     {
-        strings.MODELS_DIRECTORY,
-        strings.MACROS_DIRECTORY,
-        strings.TESTS_DIRECTORY,
-        strings.ANALYSES_DIRECTORY,
-        strings.SEEDS_DIRECTORY,
-        strings.SNAPSHOTS_DIRECTORY,
+        "models",
+        "macros",
+        "tests",
+        "analyses",
+        "seeds",
+        "snapshots",
     }
 )
 GIT_OPTIONS = (
-    strings.GIT_CONFIG_OPTION,
-    strings.GIT_DISABLE_EXT_PROTOCOL,
-    strings.GIT_CONFIG_OPTION,
-    strings.GIT_DISABLE_HOOKS,
-    strings.GIT_CONFIG_OPTION,
-    strings.GIT_DISABLE_FSMONITOR,
+    "-c",
+    "protocol.ext.allow=never",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
 )
 MAX_TREE_BYTES = 8 * 1024 * 1024
-GIT_FETCH = strings.GIT_FETCH_COMMAND
-GIT_NO_TAGS = strings.GIT_NO_TAGS_OPTION
+GIT_FETCH = "fetch"
+GIT_NO_TAGS = "--no-tags"
 GIT_SEPARATOR = "--"
 
 
@@ -82,8 +82,8 @@ def binding_digest(binding: JsonObject) -> str:
 
 
 def _git(directory: Path, *args: str, limit: int = MAX_TREE_BYTES) -> bytes:
-    command = [strings.GIT_EXECUTABLE, *GIT_OPTIONS, strings.GIT_DIRECTORY_OPTION, str(directory), *args]
-    environment = {**os.environ, strings.GIT_TERMINAL_PROMPT: strings.GIT_PROMPT_DISABLED}
+    command = ["git", *GIT_OPTIONS, "-C", str(directory), *args]
+    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         process = subprocess.run(command, capture_output=True, timeout=60, env=environment, check=True)
     except (OSError, subprocess.SubprocessError) as error:
@@ -129,12 +129,12 @@ def _resolve_revision(
         raise ValueError(INVALID_PROJECT_BINDING_MESSAGE)
     root = work_root.resolve()
     root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=strings.GIT_TEMP_PREFIX, dir=root) as cache_name:
+    with tempfile.TemporaryDirectory(prefix="git-", dir=root) as cache_name:
         cache = Path(cache_name)
-        _git(cache, strings.GIT_INIT_COMMAND, strings.GIT_BARE_OPTION)
+        _git(cache, "init", "--bare")
         _git(cache, GIT_FETCH, GIT_NO_TAGS, GIT_SEPARATOR, binding.remote, commit_sha)
         fetched = (
-            _git(cache, strings.GIT_REV_PARSE_COMMAND, strings.GIT_VERIFY_OPTION, strings.GIT_FETCH_HEAD)
+            _git(cache, "rev-parse", "--verify", "FETCH_HEAD")
             .decode()
             .strip()
         )
@@ -144,9 +144,9 @@ def _resolve_revision(
             raise ValueError(REQUESTED_COMMIT_MISMATCH_MESSAGE)
         raw = _git(
             cache,
-            strings.GIT_LS_TREE_COMMAND,
-            strings.GIT_RECURSIVE_OPTION,
-            strings.GIT_NULL_SEPARATOR_OPTION,
+            "ls-tree",
+            "-r",
+            "-z",
             commit_sha,
             "--",
             prefix[:-1] if prefix else ".",
@@ -156,13 +156,13 @@ def _resolve_revision(
             if not item:
                 continue
             try:
-                metadata, raw_path = item.decode(strings.UTF8).split("\t", 1)
+                metadata, raw_path = item.decode("utf-8").split("\t", 1)
                 mode, kind, blob = metadata.split(" ")
             except ValueError as error:
                 raise ValueError(INVALID_PROJECT_INPUT_MESSAGE) from error
             if (
-                kind != strings.GIT_BLOB_TYPE
-                or mode not in {strings.GIT_FILE_MODE, strings.GIT_EXECUTABLE_FILE_MODE}
+                kind != "blob"
+                or mode not in {"100644", "100755"}
                 or not SHA_PATTERN.fullmatch(blob)
             ):
                 raise ValueError(INVALID_PROJECT_INPUT_MESSAGE)
@@ -178,8 +178,8 @@ def _resolve_revision(
             yaml.safe_load(
                 _git(
                     cache,
-                    strings.GIT_CAT_FILE_COMMAND,
-                    strings.GIT_PRETTY_PRINT_OPTION,
+                    "cat-file",
+                    "-p",
                     entries[strings.DBT_PROJECT_FILE][1],
                 )
             )
@@ -188,12 +188,12 @@ def _resolve_revision(
         # 单次 build 不安装依赖；工程中已提交的安装目录必须随固定源码还原。
         folders.append(_prefix(project_yaml.packages_install_path))
         # 本地依赖同属固定 Git 工程，允许受控根内路径，不能静默漏掉非模型目录。
-        for filename in (strings.PACKAGES_FILE, strings.DEPENDENCIES_FILE):
+        for filename in ("packages.yml", "dependencies.yml"):
             if filename not in entries:
                 continue
             dependencies = NativePackages.model_validate(
                 yaml.safe_load(
-                    _git(cache, strings.GIT_CAT_FILE_COMMAND, strings.GIT_PRETTY_PRINT_OPTION, entries[filename][1])
+                    _git(cache, "cat-file", "-p", entries[filename][1])
                 )
                 or {}
             )
@@ -204,20 +204,20 @@ def _resolve_revision(
                    if path in ROOT_INPUTS or any(path.startswith(folder) for folder in folders)}
         digest = hashlib.sha256()
         for relative, (mode, blob) in sorted(entries.items()):
-            digest.update(relative.encode(strings.UTF8) + b"\0" + f"{mode} {blob}".encode(strings.UTF8) + b"\0")
+            digest.update(relative.encode("utf-8") + b"\0" + f"{mode} {blob}".encode("utf-8") + b"\0")
         if expected_digest is not None and digest.hexdigest() != expected_digest:
             raise ValueError(PROJECT_DIGEST_MISMATCH_MESSAGE)
         # Git 允许跨平台不安全的路径；在任何落盘之前执行 artifact 相同边界检查。
         from ..storage.artifacts import _check_paths
 
         _check_paths(list(entries))
-        destination = Path(tempfile.mkdtemp(prefix=strings.RUN_TEMP_PREFIX, dir=root))
+        destination = Path(tempfile.mkdtemp(prefix="run-", dir=root))
         try:
             for relative, (mode, blob) in entries.items():
                 target = destination.joinpath(*relative.split("/"))
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(_git(cache, strings.GIT_CAT_FILE_COMMAND, strings.GIT_PRETTY_PRINT_OPTION, blob))
-                if mode == strings.GIT_EXECUTABLE_FILE_MODE:
+                target.write_bytes(_git(cache, "cat-file", "-p", blob))
+                if mode == "100755":
                     target.chmod(0o755)
             return destination, digest.hexdigest()
         except Exception:
