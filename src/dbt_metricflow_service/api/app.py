@@ -18,9 +18,10 @@ from ..application.catalog import CatalogService
 from ..application.deployments import DeploymentService
 from ..application.queries import QueryService
 from ..bootstrap import Runtime
-from ..platform.source import is_ancestor, remote_head
+from ..platform.git import is_ancestor, remote_head
 from ..storage.builds import BuildStore
 from ..storage.deployments import DeploymentStore
+from ..storage.execution_logs import ExecutionLogStore
 from . import builds, catalog, deployments, queries, system
 from .errors import register_exception_handlers
 from .limits import RequestBodyLimitMiddleware
@@ -34,15 +35,18 @@ def create_app(settings: Settings) -> FastAPI:
     if not settings.database_url:
         raise ValueError(POSTGRES_DATABASE_URL_REQUIRED)
     runtime = Runtime(settings)
-    build_service = BuildService(BuildStore(runtime.db), runtime.toolchain, settings)
+    deployment_store = DeploymentStore(runtime.db)
+    build_service = BuildService(
+        BuildStore(runtime.db), runtime.toolchain, settings,
+        deployments=deployment_store, logs=ExecutionLogStore(runtime.db),
+    )
     catalog_service = CatalogService(build_service.store, runtime.artifacts,
                                      runtime.queries.lineage, settings.max_result_bytes)
-    deployment_service = DeploymentService(DeploymentStore(runtime.db),
+    deployment_service = DeploymentService(deployment_store,
                                            partial(remote_head, temp_root=settings.temp_root),
                                            partial(is_ancestor, temp_root=settings.temp_root),
                                            builds=build_service.store, catalogs=catalog_service)
-    query_service = QueryService(build_service, runtime.queries.execute_query, runtime.queries.available_dimensions,
-                                 settings.max_result_bytes, runtime.queries.execute_sql)
+    query_service = QueryService(build_service, runtime.queries, settings.max_result_bytes)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

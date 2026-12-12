@@ -6,7 +6,7 @@ import pytest
 
 from dbt_metricflow_service.application.catalog import CatalogService
 from dbt_metricflow_service.execution.dbt import dbt_execution
-from dbt_metricflow_service.execution.errors import ExecutionError
+from dbt_metricflow_service.execution.embedded import ExecutionError
 
 
 def test_lineage_passes_one_manifest_read_to_executor():

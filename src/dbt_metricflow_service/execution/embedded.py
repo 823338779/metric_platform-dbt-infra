@@ -11,11 +11,13 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TypeVar, cast
+from pathlib import Path
+from typing import ParamSpec, TypeVar, cast
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.platform.execution_profile import PROFILE_SECRETS
 from dbt_metricflow_service.settings import DBT_SERVICE_TOKEN
+from dbt_metricflow_service.storage.records import JobErrorDetail
 
 from .logs import EngineLog
 from .output import REDACTION_MARKER, SECRET_ENVIRONMENT_PREFIX, _RedactingTailBuffer
@@ -24,7 +26,57 @@ LOG_SINK_FAILED = "Engine log capture failed: %s"
 RUNTIME_PATH_MARKER = "[runtime]"
 
 # 共享线程调度只保留调用方的返回类型，不解释引擎请求或结果。
+P = ParamSpec("P")
 T = TypeVar("T")
+
+
+class ExecutionError(RuntimeError):
+    """向 worker 提供稳定错误码和可以安全保存的引擎诊断。"""
+
+    def __init__(self, code: str, payload: JobErrorDetail | None = None, *, stopped: bool = True) -> None:
+        super().__init__(code)
+        self.code = code
+        self.payload = payload or JobErrorDetail()
+        self.stopped = stopped
+
+
+def build_engine_environment(project: Path, profiles: Path, schema: str, target: str) -> dict[str, str]:
+    """构建 dbt 与 MetricFlow 共用的引擎环境。"""
+    return {
+        **os.environ,
+        strings.DBT_PROJECT_DIR: str(project),
+        strings.DBT_PROFILES_DIR: str(profiles),
+        strings.DBT_TARGET_PATH: str(project / strings.TARGET_DIRECTORY),
+        strings.DBT_PLATFORM_SCHEMA: schema,
+        strings.DBT_SEND_ANONYMOUS_USAGE_STATS: "false",
+        strings.DBT_TARGET: target,
+        "PYTHONUTF8": "1",
+    }
+
+
+async def _finish_task(task: asyncio.Task[T]) -> T:
+    """重复取消只延迟调用者返回，不中断已经开始的清理或文件读写。"""
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            cancelled = True
+            if task.cancelled():
+                raise
+        except Exception:
+            if cancelled:
+                raise asyncio.CancelledError from None
+            raise
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
+async def run_in_thread(function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """取消时等待读写线程退出，防止清理后仍向已删除目录写入。"""
+    return await _finish_task(asyncio.create_task(asyncio.to_thread(function, *args, **kwargs)))
 
 # 锁属于整个服务进程，多个 Runtime 或事件循环也不能同时修改 dbt 全局状态。
 ENGINE_LOCK = threading.Lock()

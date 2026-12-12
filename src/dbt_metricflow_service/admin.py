@@ -13,7 +13,7 @@ from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.bootstrap import current_toolchain
 from dbt_metricflow_service.models.configuration import ConfigurationModel
 from dbt_metricflow_service.models.contracts import JsonObject
-from dbt_metricflow_service.platform.bindings import PROJECT_NAME_PATTERN
+from dbt_metricflow_service.platform.git import PROJECT_NAME_PATTERN
 from dbt_metricflow_service.settings import Settings
 from dbt_metricflow_service.storage.artifacts import ArtifactStore
 from dbt_metricflow_service.storage.deployments import DeploymentStore

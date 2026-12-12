@@ -26,11 +26,21 @@ MISSING_BUILD_MESSAGE: Final = "build does not exist"
 
 
 class BuildService:
-    def __init__(self, store: BuildStore, toolchain: str, settings: Settings) -> None:
+    def __init__(
+        self,
+        store: BuildStore,
+        toolchain: str,
+        settings: Settings,
+        *,
+        deployments: DeploymentStore | None = None,
+        logs: ExecutionLogStore | None = None,
+    ) -> None:
         # 具体 Store 和固定执行参数足够，不传入整个 Runtime。
         self.store = store
         self.toolchain = toolchain
         self.settings = settings
+        self.deployments = deployments if deployments is not None else DeploymentStore(store.db)
+        self.logs = logs if logs is not None else ExecutionLogStore(store.db)
 
     def submit(self, request: BuildRequest, caller: str) -> BuildView:
         try:
@@ -42,12 +52,12 @@ class BuildService:
         except ExecutionConfigurationError as error:
             raise ServiceError(error.code, "execution target is not verified") from error
         # 使用受理时取得的构建状态，补充关联部署尝试后返回。
-        initial = DeploymentStore(self.store.db).initial(row.build_id)
+        initial = self.deployments.initial(row.build_id)
         return self.view(row, initial)
 
     def get(self, build_id: UUID | str) -> BuildView:
         row = self.load(build_id)
-        initial = DeploymentStore(self.store.db).initial(row.build_id)
+        initial = self.deployments.initial(row.build_id)
         return self.view(row, initial)
 
 
@@ -60,7 +70,7 @@ class BuildService:
                                                environment_id=str(environment_id), status=status)
         except ValueError as error:
             raise ServiceError(strings.INVALID_CURSOR, str(error)) from error
-        initials = DeploymentStore(self.store.db).initials([row.build_id for row in rows])
+        initials = self.deployments.initials([row.build_id for row in rows])
         return Page[BuildView](items=[self.view(row, initials.get(row.build_id))
                                               for row in rows], next_cursor=following)
 
@@ -75,7 +85,7 @@ class BuildService:
         if build.branch_name and build.build_status == BuildStatus.SUCCEEDED:
             key = DeploymentKey(repository=build.repository, environment=build.environment,
                                 branch_name=build.branch_name)
-            target = DeploymentStore(self.store.db).current(key)
+            target = self.deployments.current(key)
             if target and target.active_build_id == build.build_id:
                 return build
         raise ServiceError("BUILD_NOT_ACTIVE", "query requires the active deployment", 409, build_id=str(build_id))
@@ -83,7 +93,7 @@ class BuildService:
     def execution_logs(self, build_id: UUID | str, cursor: str | None = None, limit: int = 100) -> ExecutionLogPage:
         build = self.load(build_id)
         try:
-            rows, next_cursor, has_more = ExecutionLogStore(self.store.db).list(build.build_id, cursor, limit)
+            rows, next_cursor, has_more = self.logs.list(build.build_id, cursor, limit)
         except ValueError as error:
             raise ServiceError(strings.INVALID_CURSOR, str(error)) from error
         return ExecutionLogPage(items=rows, next_cursor=next_cursor, has_more=has_more)

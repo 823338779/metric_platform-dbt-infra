@@ -1,4 +1,3 @@
-from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,7 +10,7 @@ from dbt_metricflow_service.api.app import create_app
 from dbt_metricflow_service.application.catalog import CatalogService
 from dbt_metricflow_service.application.deployments import DeploymentService
 from dbt_metricflow_service.execution.build import BuildExecutor
-from dbt_metricflow_service.execution.errors import ExecutionError
+from dbt_metricflow_service.execution.embedded import ExecutionError
 from dbt_metricflow_service.execution.query import QueryExecutor
 from dbt_metricflow_service.models.deployments import DeploymentKey
 from dbt_metricflow_service.storage.artifacts import ArtifactStore
@@ -23,7 +22,9 @@ from dbt_metricflow_service.storage.records import ArtifactMetadata
 
 @pytest.mark.asyncio
 async def test_sales_on_oversized_catalog(database, settings, build_request, tmp_path, monkeypatch):
-    settings = replace(settings, max_result_bytes=4096, max_output_bytes=16000, service_token="fixture-token")
+    settings = settings.model_copy(
+        update={"max_result_bytes": 4096, "max_output_bytes": 16000, "service_token": "fixture-token"},
+    )
     artifacts, jobs, builds = ArtifactStore(database), JobStore(database), BuildStore(database)
     executor = QueryExecutor(settings, artifacts)
     runtime = SimpleNamespace(db=database, artifacts=artifacts, queries=executor, toolchain="test")

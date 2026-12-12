@@ -1,4 +1,3 @@
-from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -51,7 +50,7 @@ def api(monkeypatch, settings, build_request):
     monkeypatch.setattr("dbt_metricflow_service.engines.dbt.DbtClient.resource",
                         lambda *args: {"unique_id": "model.orders"})
     monkeypatch.setattr("dbt_metricflow_service.engines.dbt.DbtClient.source_path", lambda *args: "models/orders.sql")
-    app = create_app(replace(settings, service_token="fixture-policy-token"))
+    app = create_app(settings.model_copy(update={"service_token": "fixture-policy-token"}))
     return TestClient(app), app, queries
 
 
@@ -230,7 +229,7 @@ def test_resource_list_limit_matches_http_json_bytes(api, settings, threshold, s
     assert response.status_code == 200
     actual_size = len(response.content)
     for limit, expected_status in [(actual_size, 200), (actual_size - 1, 422)]:
-        client = TestClient(create_app(replace(settings, max_result_bytes=limit)))
+        client = TestClient(create_app(settings.model_copy(update={"max_result_bytes": limit})))
         limited = client.get(path)
         assert limited.status_code == expected_status, limited.text
         if expected_status == 422:

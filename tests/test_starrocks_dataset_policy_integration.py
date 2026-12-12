@@ -3,7 +3,6 @@
 import json
 import logging
 import os
-from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -17,7 +16,7 @@ from dbt_metricflow_service.engines.dbt import DbtClient
 from dbt_metricflow_service.engines.metricflow import MetricFlowClient
 from dbt_metricflow_service.engines.models import CompiledQuery, QueryMode
 from dbt_metricflow_service.execution.query import QueryExecutor
-from dbt_metricflow_service.models.configuration import ExecutionCredential
+from dbt_metricflow_service.models.configuration import ExecutionCredential, ExecutionInstance
 from dbt_metricflow_service.models.execution import ExecutionSnapshot
 from dbt_metricflow_service.models.queries import DatasetPolicyContext, SqlQueryRequest
 from dbt_metricflow_service.platform.manifest_capture import ManifestCapture
@@ -140,10 +139,17 @@ def test_raw_sql_on_sealed_catalog(warehouse, settings, caplog, capsys):
     target = ExecutionSnapshot(environmentId=uuid4(), credentialRef="sr", catalog="default_catalog", schema=schema,
                                connection={"type": "starrocks", "instanceId": "sr", "host": profile["host"],
                                            "port": profile["port"]})
-    settings = replace(settings, execution_instances={"sr": {"type": "starrocks", "hosts": [profile["host"]],
-                                                               "port": profile["port"]}},
-                       execution_credentials={"sr": {"user": profile["username"], "password": profile["password"]}})
-    build = SimpleNamespace(build_id=str(BUILD), config_snapshot=target, output_set_id="output")
+    settings = settings.model_copy(update={
+        "execution_instances": {
+            "sr": ExecutionInstance(type="starrocks", hosts=[profile["host"]], port=profile["port"]),
+        },
+        "execution_credentials": {
+            "sr": ExecutionCredential(user=profile["username"], password=profile["password"]),
+        },
+    })
+    build = SimpleNamespace(
+        build_id=str(BUILD), build_status="SUCCEEDED", config_snapshot=target, output_set_id="output",
+    )
 
     def read_file(set_id, path, *, required_format):
         assert (set_id, path, required_format) == ("output", POLICY_PATH, POLICY_FORMAT)

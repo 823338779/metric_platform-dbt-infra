@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import mimetypes
+import os
 import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,7 +19,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dbt_metricflow_service import constants as strings
-from dbt_metricflow_service.execution.artifacts import _is_link
 from dbt_metricflow_service.models.native import ROOT_PROJECT_FILES, NativePackages, NativeProject
 from dbt_metricflow_service.storage.entities import (
     ArtifactFile,
@@ -100,6 +100,19 @@ class ArtifactProject(NativeProject):
     docs_paths: list[str] = Field(default_factory=list, alias="docs-paths")
     asset_paths: list[str] = Field(default_factory=list, alias="asset-paths")
     target_path: str = Field(default=TARGET_DIRECTORY, alias="target-path")
+
+
+def _is_link(path: Path) -> bool:
+    is_symlink = path.is_symlink()
+    if is_symlink or os.name != "nt":
+        return is_symlink
+    is_junction = getattr(os.path, "isjunction", None)
+    if is_junction is not None:
+        return bool(is_junction(path))
+    try:
+        return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    except (AttributeError, FileNotFoundError):
+        return False
 
 
 def _relative(value: str) -> PurePosixPath:

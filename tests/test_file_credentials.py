@@ -1,4 +1,3 @@
-from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -21,7 +20,7 @@ def test_file_credentials_without_environment(tmp_path, monkeypatch, adapter, pa
         "EXECUTION_INSTANCES": {"local": {"type": adapter, "hosts": ["localhost"], "port": 9030}},
         "EXECUTION_CREDENTIALS": {"local": {"user": "root", "password": password}},
     }), encoding="utf-8")
-    settings = replace(Settings.from_file(config), temp_root=tmp_path)
+    settings = Settings.from_file(config).model_copy(update={"temp_root": tmp_path})
     snapshot = ExecutionSnapshot.model_validate({
         "environmentId": "00000000-0000-0000-0000-000000000001",
         "connection": {"type": adapter, "instanceId": "local", "host": "localhost", "port": 9030},
@@ -45,3 +44,25 @@ def test_file_credentials_without_environment(tmp_path, monkeypatch, adapter, pa
             assert password not in events[0].message
     assert not directory.exists()
     assert PROFILE_SECRETS.get() == ()
+
+
+def test_settings_env_override_relative_paths_and_repr_redaction(tmp_path, monkeypatch):
+    config_dir = tmp_path / "conf"
+    config_dir.mkdir()
+    config = config_dir / "service.yaml"
+    config.write_text(yaml.safe_dump({
+        "SERVICE_HOST": "127.0.0.1",
+        "SERVICE_PORT": 8001,
+        "SERVICE_TEMP_ROOT": "rel-tmp",
+        "SERVICE_DATABASE_URL": "postgresql://u:secret-db-pass@localhost/db",
+        "EXECUTION_CREDENTIALS": {"local": {"user": "root", "password": "secret-wh-pass"}},
+    }), encoding="utf-8")
+    monkeypatch.setenv("SERVICE_PORT", "9090")
+    monkeypatch.setenv("DBT_SERVICE_TOKEN", "secret-bearer-token")
+    settings = Settings.from_file(config)
+    assert settings.server_port == 9090
+    assert settings.temp_root == (config_dir / "rel-tmp").resolve()
+    rendered = repr(settings)
+    assert "secret-db-pass" not in rendered
+    assert "secret-wh-pass" not in rendered
+    assert "secret-bearer-token" not in rendered

@@ -61,7 +61,7 @@ async def test_cancel_during_source_resolution_removes_source_directory(settings
         (directory / "dbt_project.yml").write_text("name: test")
         return directory, "digest"
 
-    monkeypatch.setattr("dbt_metricflow_service.platform.bindings.resolve_commit", resolve)
+    monkeypatch.setattr("dbt_metricflow_service.platform.git.resolve_commit", resolve)
     job = SimpleNamespace(
         build_id=str(uuid4()), commit_sha="b" * 40, attempt_id=str(uuid4()), input_set_id=None,
         project_id="project", profile_binding_id="profile", lease_token="lease",

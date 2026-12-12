@@ -20,8 +20,7 @@ from dbt_metricflow_service.storage.paging import page, write_cursor
 from dbt_metricflow_service.storage.records import StoredBuild
 
 from .catalog_index import CatalogIndexCache
-from .errors import ServiceError, require_build_output
-from .results import check_result_size
+from .errors import ServiceError, check_result_size, require_build_output
 
 INCOMPLETE_CATALOG_MESSAGE: Final = "complete catalog is not available"
 RESOURCE_BUILD_CONFLICT_MESSAGE: Final = "resource does not belong to this build"

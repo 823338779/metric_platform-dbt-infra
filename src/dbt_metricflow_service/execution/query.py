@@ -36,8 +36,7 @@ from ..platform.policy_catalog import read_policy_catalog
 from ..settings import Settings
 from ..storage.artifacts import ArtifactStore
 from ..storage.records import StoredBuild
-from .embedded import create_output, engine_environment, run_serialized
-from .environment import build_engine_environment
+from .embedded import build_engine_environment, create_output, engine_environment, run_serialized
 from .workspace import materialized_workspace
 
 

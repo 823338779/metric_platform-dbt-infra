@@ -4,12 +4,11 @@ import hashlib
 import logging
 import os
 import tempfile
-from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, overload
 
 import yaml
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.models.configuration import (
@@ -31,19 +30,11 @@ INVALID_CONFIGURATION_YAML: Final[str] = "服务配置文件不是有效 YAML"
 INVALID_CONFIGURATION_VALUES: Final[str] = "服务配置结构或配置值无效"
 AMBIGUOUS_PROFILE_CONFIGURATION: Final[str] = "配置文件不能同时指定 DBT_PROFILES 和 DBT_PROFILES_DIR"
 
-
 logger = logging.getLogger(__name__)
 
 DEFAULT_PROFILES_DIR = "profiles"
 DEFAULT_MAX_OUTPUT_BYTES = 1_048_576
-# 默认启动文件独立于调用者的工作目录，部署时可用环境变量替换。
 DEFAULT_CONFIG_FILE = Path(__file__).resolve().parents[2] / "config" / "service.yaml"
-UTF8 = "utf-8"
-GENERATED_PROFILES_DIR = "profiles"
-EXECUTION_INSTANCES = strings.EXECUTION_INSTANCES
-EXECUTION_CREDENTIALS = strings.EXECUTION_CREDENTIALS
-
-
 DBT_SERVICE_TOKEN = "DBT_SERVICE_TOKEN"
 
 
@@ -51,9 +42,9 @@ def _materialize_profiles(profiles: DbtProfiles, temp_root: Path) -> Path:
     # 保留 Jinja 模板，密码和任务 schema 仍由 dbt 进程从环境读取。
     content = yaml.safe_dump(
         DBT_PROFILES_ADAPTER.dump_python(profiles), allow_unicode=True, sort_keys=True,
-    ).encode(UTF8)
+    ).encode("utf-8")
     # 内容变化使用新目录，避免管理命令或另一实例改写正在执行任务的连接配置。
-    directory = temp_root / GENERATED_PROFILES_DIR / hashlib.sha256(content).hexdigest()
+    directory = temp_root / DEFAULT_PROFILES_DIR / hashlib.sha256(content).hexdigest()
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / strings.DBT_PROFILES_FILE
     if destination.exists() and destination.read_bytes() == content:
@@ -71,67 +62,43 @@ def _materialize_profiles(profiles: DbtProfiles, temp_root: Path) -> Path:
     return directory
 
 
-@dataclass(frozen=True, slots=True)
-class Settings:
+class Settings(BaseModel):
     """Runtime paths and resource limits for one service process."""
 
-    # dbt profiles.yml 所在目录，可来自部署挂载或服务配置生成的临时快照。
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     profiles_dir: Path
-    # Maximum number of bytes retained for each subprocess output stream.
     max_output_bytes: int
-    # 启用 PostgreSQL 运行时的连接信息；repr 不包含凭据。
-    database_url: str | None = field(default=None, repr=False)
-    # 可丢弃的实例本地工作目录，不作为持久产物定位符。
+    database_url: str | None = Field(default=None, repr=False)
     temp_root: Path = Path("runtime-tmp")
-    # 本机同时执行的任务数。
     worker_concurrency: int = 2
-    # 数据库租约有效期及续租间隔，单位秒。
     lease_seconds: int = 90
     heartbeat_seconds: int = 15
-    # 部署镜像可显式指定工具链标识，默认由安装版本及服务代码计算。
     toolchain_version: str | None = None
-    # 单结果、单文件和单产物集的原始字节上限。
     max_result_bytes: int = 8 * 1024 * 1024
     max_artifact_file_bytes: int = 64 * 1024 * 1024
     max_artifact_bytes: int = 256 * 1024 * 1024
-    # HTTP 服务监听地址与端口，不影响管理命令的数据库连接。
     server_host: str = "0.0.0.0"
     server_port: int = 8000
+    service_token: str | None = Field(default=None, repr=False)
+    execution_instances: dict[str, ExecutionInstance] = Field(default_factory=dict)
+    execution_credentials: dict[str, ExecutionCredential] = Field(default_factory=dict, repr=False)
 
-    # 指标平台到本服务的凭据，禁止进入日志对象表示。
-    service_token: str | None = field(default=None, repr=False)
-
-    # 物理实例身份与地址别名，仅为基础设施准入，不含环境落点配置。
-    execution_instances: dict[str, ExecutionInstance] = field(default_factory=dict)
-    # 允许使用的凭据引用到配置文件账号和密码的映射；repr 隐藏凭据。
-    execution_credentials: dict[str, ExecutionCredential] = field(default_factory=dict, repr=False)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "execution_instances",
-            EXECUTION_INSTANCES_ADAPTER.validate_python(self.execution_instances),
-        )
-        object.__setattr__(
-            self,
-            "execution_credentials",
-            EXECUTION_CREDENTIALS_ADAPTER.validate_python(self.execution_credentials),
-        )
-        # 监听配置错误应在创建服务前暴露。
+    @model_validator(mode="after")
+    def validate_bounds(self) -> Settings:
         if not self.server_host or not 1 <= self.server_port <= 65535:
             raise ValueError(INVALID_LISTEN_ADDRESS)
-        # 拒绝无法在租约到期前及时自停的配置。
         if self.worker_concurrency < 1 or self.heartbeat_seconds <= 0:
             raise ValueError(INVALID_WORKER_TIMING)
         if self.lease_seconds < self.heartbeat_seconds * 3:
             raise ValueError(INVALID_LEASE_DURATION)
         if min(self.max_result_bytes, self.max_artifact_file_bytes, self.max_artifact_bytes) <= 0:
             raise ValueError(INVALID_STORAGE_LIMITS)
+        return self
 
     @classmethod
     def from_file(cls, config_file: Path | None = None) -> Settings:
         """服务和管理命令共享启动文件，环境变量覆盖文件中的配置。"""
-        # 显式文件优先于环境变量选择的文件，未指定时加载仓库默认文件。
         selected = (
             config_file
             if config_file is not None
@@ -148,7 +115,7 @@ class Settings:
             config_file = config_file.resolve()
             base_dir = config_file.parent
             try:
-                config = ServiceConfiguration.model_validate(yaml.safe_load(config_file.read_text(encoding=UTF8)))
+                config = ServiceConfiguration.model_validate(yaml.safe_load(config_file.read_text(encoding="utf-8")))
             except yaml.YAMLError:
                 raise ValueError(INVALID_CONFIGURATION_YAML) from None
             except ValidationError:
@@ -157,7 +124,6 @@ class Settings:
         if profiles is not None and config.DBT_PROFILES_DIR is not None:
             raise ValueError(AMBIGUOUS_PROFILE_CONFIGURATION)
 
-        # 环境变量具有最高优先级；文件中的 null 使用该配置项的默认值。
         @overload
         def value(name: str, configured: ConfigurationScalar, default: str) -> str: ...
 
@@ -167,15 +133,20 @@ class Settings:
         def value(name: str, configured: ConfigurationScalar, default: str | None = None) -> str | None:
             return os.getenv(name, str(configured) if configured is not None else default)
 
-        # 文件路径以文件目录为基准，环境变量路径保留原有工作目录语义。
         def path(name: str, configured: ConfigurationScalar, default: str) -> Path:
             selected = Path(value(name, configured, default))
             return (selected if name in os.environ else base_dir / selected).resolve()
 
-        instances = (EXECUTION_INSTANCES_ADAPTER.validate_json(os.environ[EXECUTION_INSTANCES])
-                     if EXECUTION_INSTANCES in os.environ else config.EXECUTION_INSTANCES)
-        credentials = (EXECUTION_CREDENTIALS_ADAPTER.validate_json(os.environ[EXECUTION_CREDENTIALS])
-                       if EXECUTION_CREDENTIALS in os.environ else config.EXECUTION_CREDENTIALS)
+        instances = (
+            EXECUTION_INSTANCES_ADAPTER.validate_json(os.environ[strings.EXECUTION_INSTANCES])
+            if strings.EXECUTION_INSTANCES in os.environ
+            else config.EXECUTION_INSTANCES
+        )
+        credentials = (
+            EXECUTION_CREDENTIALS_ADAPTER.validate_json(os.environ[strings.EXECUTION_CREDENTIALS])
+            if strings.EXECUTION_CREDENTIALS in os.environ
+            else config.EXECUTION_CREDENTIALS
+        )
         settings = cls(
             service_token=os.getenv(DBT_SERVICE_TOKEN),
             execution_instances=instances,
@@ -186,31 +157,20 @@ class Settings:
             ),
             database_url=value(strings.SERVICE_DATABASE_URL, config.SERVICE_DATABASE_URL) or None,
             temp_root=path(strings.SERVICE_TEMP_ROOT, config.SERVICE_TEMP_ROOT, "runtime-tmp"),
-            worker_concurrency=int(
-                value(strings.WORKER_CONCURRENCY, config.WORKER_CONCURRENCY, "2")
-            ),
-            lease_seconds=int(
-                value(strings.JOB_LEASE_SECONDS, config.JOB_LEASE_SECONDS, "90")
-            ),
-            heartbeat_seconds=int(
-                value(strings.JOB_HEARTBEAT_SECONDS, config.JOB_HEARTBEAT_SECONDS, "15")
-            ),
+            worker_concurrency=int(value(strings.WORKER_CONCURRENCY, config.WORKER_CONCURRENCY, "2")),
+            lease_seconds=int(value(strings.JOB_LEASE_SECONDS, config.JOB_LEASE_SECONDS, "90")),
+            heartbeat_seconds=int(value(strings.JOB_HEARTBEAT_SECONDS, config.JOB_HEARTBEAT_SECONDS, "15")),
             toolchain_version=value(strings.SERVICE_TOOLCHAIN_VERSION, config.SERVICE_TOOLCHAIN_VERSION) or None,
             max_result_bytes=int(value(strings.MAX_RESULT_BYTES, config.MAX_RESULT_BYTES, str(8 * 1024 * 1024))),
             max_artifact_file_bytes=int(
-                value(
-                    strings.MAX_ARTIFACT_FILE_BYTES,
-                    config.MAX_ARTIFACT_FILE_BYTES,
-                    str(64 * 1024 * 1024),
-                )
+                value(strings.MAX_ARTIFACT_FILE_BYTES, config.MAX_ARTIFACT_FILE_BYTES, str(64 * 1024 * 1024)),
             ),
             max_artifact_bytes=int(
-                value(strings.MAX_ARTIFACT_BYTES, config.MAX_ARTIFACT_BYTES, str(256 * 1024 * 1024))
+                value(strings.MAX_ARTIFACT_BYTES, config.MAX_ARTIFACT_BYTES, str(256 * 1024 * 1024)),
             ),
             server_host=value(strings.SERVICE_HOST, config.SERVICE_HOST, "0.0.0.0"),
             server_port=int(value(strings.SERVICE_PORT, config.SERVICE_PORT, "8000")),
         )
-        # 显式环境变量可切换到外部 profile；仅在全部服务参数校验完成后生成文件。
         if profiles is not None and strings.DBT_PROFILES_DIR not in os.environ:
-            settings = replace(settings, profiles_dir=_materialize_profiles(profiles, settings.temp_root))
+            settings = settings.model_copy(update={"profiles_dir": _materialize_profiles(profiles, settings.temp_root)})
         return settings

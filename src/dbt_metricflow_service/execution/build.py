@@ -1,6 +1,7 @@
 """构建源码准备、dbt 执行与 Manifest 持久化。"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Final, cast
@@ -20,17 +21,20 @@ from dbt_metricflow_service.storage.jobs import JobStore
 from dbt_metricflow_service.storage.records import ArtifactMetadata, LeasedBuild
 
 from .dbt import dbt_execution
-from .embedded import run_serialized
-from .environment import build_engine_environment
-from .errors import ExecutionError
+from .embedded import ExecutionError, build_engine_environment, run_in_thread, run_serialized
 from .log_writer import ExecutionLogWriter
-from .models import ExecutionResult
-from .threads import run_in_thread
 from .workspace import attempt_workspace
 
 SOURCE_BRANCH_MISSING: Final[str] = "source branch does not exist"
 PROJECT_DIRECTORY = "project"
 MISSING_MANIFEST = "successful dbt build did not return a manifest"
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionResult:
+    """执行完成的产物身份；只有 worker 的带租约事务能封存产物。"""
+
+    output_set_id: str
 
 
 class BuildExecutor:
@@ -64,8 +68,7 @@ class BuildExecutor:
         """受理之后获取固定源码；所有慢 I/O 均在短事务之外。"""
         import shutil
 
-        from ..platform.bindings import ProjectBinding, resolve_commit
-        from ..platform.source import remote_head
+        from ..platform.git import ProjectBinding, remote_head, resolve_commit
 
         if job.input_set_id:
             # 准备阶段重试可直接恢复已经关联的源码快照，即使远端分支移动也使用同一份源码。

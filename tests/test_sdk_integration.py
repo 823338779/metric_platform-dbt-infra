@@ -1,6 +1,5 @@
 import asyncio
 import json
-from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -75,7 +74,7 @@ def test_real_build_and_all_http_operations(database, settings, build_request, t
     runtime = SimpleNamespace(db=database, artifacts=artifacts, queries=executor, toolchain="test-toolchain")
     monkeypatch.setattr("dbt_metricflow_service.api.app.Runtime", lambda _: runtime)
     monkeypatch.setattr("dbt_metricflow_service.api.app.remote_head", lambda *args, **kwargs: "b" * 40)
-    client = TestClient(create_app(replace(settings, service_token="fixture-policy-token")))
+    client = TestClient(create_app(settings.model_copy(update={"service_token": "fixture-policy-token"})))
     client.headers.update({"Authorization": "Bearer fixture-policy-token"})
     body = build_request.model_dump(mode="json", by_alias=True)
     body["deploymentPolicy"] = "ON_SUCCESS"

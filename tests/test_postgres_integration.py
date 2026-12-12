@@ -1,5 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -58,7 +57,7 @@ def test_transactional_idempotency_after_config_removal(database, settings, buil
         second = pool.submit(service.submit, other, "another-caller")
         ids = [first.result().build_id, second.result().build_id]
     assert ids[0] == ids[1]
-    revoked = BuildService(store, "different-toolchain", replace(settings, execution_instances={}))
+    revoked = BuildService(store, "different-toolchain", settings.model_copy(update={"execution_instances": {}}))
     assert revoked.submit(build_request, "service").build_id == ids[0]
     assert revoked.submit(other, "another-caller").build_id == ids[0]
     new_request = build_request.model_copy(update={"idempotency_key": uuid4()})

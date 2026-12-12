@@ -8,8 +8,7 @@ from pathlib import Path
 from typing import Final
 from uuid import UUID
 
-from dbt_metricflow_service.execution.artifacts import _is_link
-from dbt_metricflow_service.storage.artifacts import ArtifactStore
+from dbt_metricflow_service.storage.artifacts import ArtifactStore, _is_link
 
 LINKED_WORKSPACE_ROOT_FORBIDDEN: Final[str] = "workspace root cannot contain links"
 LINKED_JOB_DIRECTORY_FORBIDDEN: Final[str] = "workspace job directory cannot be linked"

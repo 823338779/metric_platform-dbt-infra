@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.storage.records import JobErrorDetail
 
-from .embedded import create_output, engine_environment
-from .errors import ExecutionError
+from .embedded import ExecutionError, create_output, engine_environment
 from .logs import EngineLog
 
 if TYPE_CHECKING:

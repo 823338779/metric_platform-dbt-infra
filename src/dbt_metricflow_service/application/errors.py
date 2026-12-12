@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from pydantic import TypeAdapter
+
 from .. import constants as strings
+from ..models.contracts import Contract, JsonObject
 from ..models.service import ErrorView
 
 if TYPE_CHECKING:
     from ..storage.records import StoredBuild
+
+_JSON_OBJECTS = TypeAdapter(list[JsonObject])
 
 
 class ServiceError(Exception):
@@ -41,3 +46,13 @@ def require_build_output(build: StoredBuild) -> str:
             strings.ARTIFACT_UNAVAILABLE, "sealed build output has been retired", 410, build_id=build.build_id,
         )
     return build.output_set_id
+
+
+def check_result_size(value: Contract | list[JsonObject], maximum: int, build_id: str) -> None:
+    """按最终公开 JSON 约束查询、维度和血缘的响应大小。"""
+    if isinstance(value, Contract):
+        size = len(value.model_dump_json(by_alias=True).encode())
+    else:
+        size = len(_JSON_OBJECTS.dump_json(value, by_alias=True))
+    if size > maximum:
+        raise ServiceError(strings.RESULT_TOO_LARGE, "query response exceeds the size limit", 422, build_id=build_id)

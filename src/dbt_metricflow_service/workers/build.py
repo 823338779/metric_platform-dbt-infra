@@ -13,8 +13,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.constants import COMMAND_FAILED as ERROR_COMMAND_FAILED
-from dbt_metricflow_service.execution.build import BuildExecutor
-from dbt_metricflow_service.execution.errors import ExecutionError
+from dbt_metricflow_service.execution.build import BuildExecutor, ExecutionResult
+from dbt_metricflow_service.execution.embedded import ExecutionError
 from dbt_metricflow_service.platform.execution_profile import ExecutionConfigurationError
 from dbt_metricflow_service.settings import Settings
 from dbt_metricflow_service.storage.artifacts import ArtifactStore
@@ -23,7 +23,6 @@ from dbt_metricflow_service.storage.records import JobErrorDetail, LeasedBuild
 
 if TYPE_CHECKING:
     from dbt_metricflow_service.application.deployments import DeploymentService
-    from dbt_metricflow_service.execution.models import ExecutionResult
 
 
 logger = logging.getLogger(__name__)
