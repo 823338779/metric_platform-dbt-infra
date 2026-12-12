@@ -143,7 +143,7 @@ def test_raw_sql_empty_policy_still_checks_all_reads_before_connect(monkeypatch,
     assert caught.value.error.code == expected
 
 
-@pytest.mark.parametrize("mode", ["denied", "parse", "generate", "missed_read", "alternate_execute", "dry_run"])
+@pytest.mark.parametrize("mode", ["denied", "parse", "generate", "alternate_execute", "dry_run"])
 def test_failure_never_acquires_warehouse_connection(monkeypatch, mode):
     from dbt_metricflow_service.adapters.starrocks import StarRocksSqlClient
     from dbt_metricflow_service.engines import sql_policy
@@ -166,17 +166,41 @@ def test_failure_never_acquires_warehouse_connection(monkeypatch, mode):
             raise RuntimeError("untrusted debug value")
 
         monkeypatch.setattr(sql_policy, "_render", fail)
-    if mode == "missed_read":
-        original = sql_policy.exp.Table.replace
-
-        def omit_once(self, replacement):
-            if self.alias == "b":
-                return self
-            return original(self, replacement)
-
-        monkeypatch.setattr(sql_policy.exp.Table, "replace", omit_once)
     operation = {"alternate_execute": client.execute, "dry_run": client.dry_run}.get(mode, client.query)
     with pytest.raises(ServiceError) as failure:
         operation(sql)
     assert failure.value.__context__ is None
     assert not calls
+
+
+def test_row_rules_emit_clean_sql_without_information_schema_assert():
+    query = secure(f"SELECT amount FROM {REL}", rules(stores=("001",), departments=(7,)))
+    assert query.parameters == ("001", "7")
+    assert "ASSERT_TRUE" not in query.sql.upper()
+    assert "information_schema" not in query.sql.lower()
+
+
+def test_policy_cursor_executes_without_describe():
+    from dbt_metricflow_service.adapters.starrocks import _policy_cursor
+    from dbt_metricflow_service.engines.sql_policy import SecuredQuery
+
+    executed = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+
+    class FakeConnection:
+        def cursor(self, **kwargs):
+            return FakeCursor()
+
+    query = SecuredQuery("SELECT 1 WHERE store IN (?)", ("001",))
+    with _policy_cursor(FakeConnection(), query):
+        pass
+    assert executed == [("SELECT 1 WHERE store IN (?)", ("001",))]

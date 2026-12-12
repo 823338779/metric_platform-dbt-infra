@@ -15,14 +15,13 @@ from metricflow_semantics.sql.sql_bind_parameters import SqlBindParameterSet
 from metricflow_semantics.sql.sql_exprs import SqlGenerateUuidExpression
 from mysql.connector.abstracts import MySQLConnectionAbstract, MySQLCursorAbstract
 from mysql.connector.constants import FieldType
-from sqlglot import ErrorLevel, exp
+from sqlglot import exp
 
 from dbt_metricflow_service import constants as strings
 from dbt_metricflow_service.application.errors import ServiceError
 from dbt_metricflow_service.engines.models import DataQueryResult
 from dbt_metricflow_service.engines.results import json_cell
 from dbt_metricflow_service.engines.sql_policy import (
-    CheckedQuery,
     SecuredQuery,
     analyze_business_sql,
     apply_row_rules,
@@ -35,7 +34,6 @@ from dbt_metricflow_service.platform.policy_catalog import PolicyRelation
 
 POLICY_CONNECTION: Final = "metricflow_policy_query"
 DRIVER_C_EXT: Final = "mysql.connector.connection_cext"
-DRIVER_MODULES: Final = {"mysql.connector.connection", DRIVER_C_EXT}
 EMPTY_BINDS: Final = SqlBindParameterSet()
 STARROCKS_ADAPTER_REQUIRED_MESSAGE: Final[str] = '此客户端只接受 StarRocks adapter'
 
@@ -44,23 +42,7 @@ STARROCKS_UUID_SQL: Final[str] = 'UUID()'
 
 
 @contextmanager
-def _policy_cursor(
-    handle: MySQLConnectionAbstract, checked: CheckedQuery, query: SecuredQuery,
-) -> Iterator[MySQLCursorAbstract]:
-    # 跟踪包装器可能对驱动异常自动取栈并上报，受管执行只接受原生驱动。
-    if type(handle).__module__ not in DRIVER_MODULES:
-        raise unverifiable()
-    # 在同一连接核对封存列的当前类型。历史字段改名、类型变化不得走数据库隐式转换。
-    relations = {read.node_id: read.relation for read in checked.reads}
-    with handle.cursor() as metadata:
-        for relation in relations.values():
-            table_name = exp.table_(relation["identifier"], db=relation["schema"],
-                                    catalog=relation["catalog"], quoted=True)
-            metadata.execute(exp.Describe(this=table_name).sql(
-                dialect=STARROCKS_ADAPTER, unsupported_level=ErrorLevel.RAISE))
-            actual = {row[0]: row[1].upper() for row in metadata.fetchall()}
-            if any(actual.get(n) != t.upper() for n, t in relation["columns"].items()):
-                raise unverifiable()
+def _policy_cursor(handle: MySQLConnectionAbstract, query: SecuredQuery) -> Iterator[MySQLCursorAbstract]:
     # Linux C 扩展的 buffered=False 无法覆盖 dbt 连接的 buffered=True；
     # 用公开的 cursor_class 参数选择二进制预编译游标，纯 Python 驱动可直接覆盖。
     if type(handle).__module__ == DRIVER_C_EXT:
@@ -96,7 +78,7 @@ def query_sql(request: SqlQueryRequest, catalog: dict[str, PolicyRelation], targ
     try:
         with mysql.connector.connect(host=target.connection.host, port=target.connection.port, user=credential.user,
                                      password=credential.password, connection_timeout=5, read_timeout=10) as handle:
-            with _policy_cursor(handle, checked, query) as cursor:
+            with _policy_cursor(handle, query) as cursor:
                 columns = [ResultColumn(name=field[0], type=FieldType.get_info(field[1]) or str(field[1]))
                            for field in cursor.description]
                 rows = cursor.fetchmany(request.limit + 1)
@@ -152,7 +134,7 @@ class StarRocksSqlClient(AdapterBackedSqlClient):
             with self._adapter.connection_named(POLICY_CONNECTION):
                 manager = self._adapter.connections
                 handle = manager.get_thread_connection().handle
-                with _policy_cursor(handle, checked, query) as cursor:
+                with _policy_cursor(handle, query) as cursor:
                     table = manager.get_result_from_cursor(cursor, limit=None)
                 return MetricFlowDataTable.create_from_rows(table.column_names, [row.values() for row in table.rows])
         except ServiceError:

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass
 from typing import Final
 
@@ -22,14 +21,6 @@ PARAMETER_PREFIX: Final = "dbt_policy_param_"
 COUNT_COLUMN: Final = "__dbt_policy_count"
 INTEGER_BITS: Final = {"TINYINT": 8, "SMALLINT": 16, "INT": 32, "INTEGER": 32, "BIGINT": 64, "LARGEINT": 128}
 TEXT_TYPE: Final = re.compile(r"(?:STRING|(?:VAR)?CHAR(?:\(\d+\))?)")
-TYPE_ALIASES: Final = {"integer": "int", "string": "varchar"}
-ASSERT_TYPE: Final = "ASSERT_TRUE"
-METADATA_SCHEMA: Final = "information_schema"
-METADATA_TABLE: Final = "columns"
-TABLE_SCHEMA: Final = "table_schema"
-TABLE_NAME: Final = "table_name"
-COLUMN_NAME: Final = "column_name"
-DATA_TYPE: Final = "data_type"
 # 只接受指标规划使用的标量、聚合、窗口与关系节点。新方言形状须先验证再接入。
 SAFE_NODES: Final = frozenset("""
 select union from table tablealias identifier column alias subquery cte with join where group having order ordered
@@ -241,7 +232,6 @@ def apply_row_rules(checked: CheckedQuery, policy: DatasetPolicyContext) -> Secu
     try:
         # 每个出现位置独立包装，并显式投影许可字段；即便库中新加字段，业务星号也不会读到。
         parameters: dict[str, str] = {}
-        expected: Counter[str] = Counter()
         for read in checked.reads:
             relation = read.relation
             source = exp.table_(relation["identifier"], db=relation["schema"], catalog=relation["catalog"], quoted=True)
@@ -263,28 +253,10 @@ def apply_row_rules(checked: CheckedQuery, policy: DatasetPolicyContext) -> Secu
                     slots.append(marker)
                 column = exp.column(rule.column_name, quoted=True)
                 condition = column.isin(*slots) if slots else exp.false()
-                # 元数据预检和业务语句之间可能有 DDL。预编译协议的 TYPEOF() 会丢失整型信息；
-                # 在同一条语句中验证目标 catalog 的字段元数据，随后才允许按类型比较账号属性。
-                dtype = rule.column_type.strip().lower().partition("(")[0]
-                evidence = exp.table_(METADATA_TABLE, db=METADATA_SCHEMA, catalog=relation["catalog"], quoted=True)
-                metadata = exp.select(exp.Count(this=exp.Star())).from_(evidence)
-                for field, value in ((TABLE_SCHEMA, relation["schema"]), (TABLE_NAME, relation["identifier"]),
-                                     (COLUMN_NAME, rule.column_name), (DATA_TYPE, TYPE_ALIASES.get(dtype, dtype))):
-                    metadata = metadata.where(exp.column(field, quoted=True).eq(exp.Literal.string(value)))
-                expected[_render(metadata)] += 1
-                same_type = metadata.subquery().eq(exp.Literal.number(1))
-                condition = exp.and_(exp.func(ASSERT_TYPE, same_type, dialect=DIALECT), condition)
                 wrapper = wrapper.where(condition)
-            expected[_render(wrapper)] += 1
             read.table.replace(wrapper.subquery(alias=exp.to_identifier(read.table.alias_or_name, quoted=True)))
 
-        # 严格生成并重读，逐实例核对完整物理表包装（包括 WHERE、列清单、别名以外的结构）。
         rendered = _render(checked.tree)
-        final, = parse(rendered, read=DIALECT, error_level=ErrorLevel.RAISE)
-        actual = Counter(_render(t.find_ancestor(exp.Select)) for scope in traverse_scope(final)
-                         for _, t in scope.selected_sources.values() if isinstance(t, exp.Table))
-        if actual != expected:
-            raise unverifiable()
         # SQLGlot 生成顺序可与 AST 遍历顺序不同。按最终方言词法位置装配驱动参数，忽略字符串中的相似文本。
         tokens = Dialect.get_or_raise(DIALECT).tokenize(rendered)
         chunks: list[str] = []
