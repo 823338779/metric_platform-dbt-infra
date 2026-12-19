@@ -1,0 +1,47 @@
+name: raystudy-ddp
+
+x-node: &node
+  image: raystudy-ddp:local
+  init: true
+  cpus: 2
+  mem_limit: 3g
+  shm_size: 512m
+  volumes:
+    - auth:/root/.ray
+    - ./ray/train.py:/lab/train.py:ro
+    - ./results:/results
+  healthcheck:
+    test: ["CMD", "test", "-S", "/tmp/ray/session_latest/sockets/raylet"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  head:
+    <<: *node
+    build: .
+    ports:
+      - "127.0.0.1:8265:8265"
+    command:
+      - sh
+      - -ec
+      - |
+        if [ ! -s /root/.ray/auth_token ]; then
+          ray get-auth-token --generate >/dev/null
+        fi
+        exec ray start --head --port=6379 --num-cpus=0 --block \
+          --object-store-memory=268435456 --dashboard-host=0.0.0.0
+  worker:
+    <<: *node
+    pull_policy: never
+    deploy:
+      replicas: 2
+    depends_on:
+      head:
+        condition: service_healthy
+    command: >-
+      ray start --address=head:6379 --num-cpus=1 --block
+      --object-store-memory=268435456
+
+volumes:
+  auth:
