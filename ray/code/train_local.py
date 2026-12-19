@@ -8,7 +8,7 @@ import ray
 from ray import train
 from ray.train.torch import TorchTrainer
 
-from ray.code.train import evaluate, train_worker
+from train import evaluate, train_worker
 
 
 def start_ray():
