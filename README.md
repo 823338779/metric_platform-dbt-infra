@@ -1,21 +1,21 @@
 # 在 PyCharm 本机运行 Ray Train
 
-这个项目的 PyCharm 解释器是 `.venv\Scripts\python.exe`。本机入口为 [train_local.py](ray/code/train_local.py)，当前使用一个节点、三个 CPU 训练进程。直接运行 `ray/code/train.py` 会寻找已有的双节点集群。
+这个项目的 PyCharm 解释器是 `.venv\Scripts\python.exe`。本机入口为 [train_local.py](ray/core/train_local.py)，当前使用一个节点、三个 CPU 训练进程。直接运行 `ray/core` 会寻找已有的双节点集群。
 
 ## 第一步，运行完整训练
 
-在 PyCharm 中右键 `ray/code/train_local.py`，选择 **Run 'train_local'**。出现 `PASS` 后，打开控制台列出的 `ray/results/local-.../summary.json`。
+在 PyCharm 中右键 `ray/core`，选择 **Run 'train_local'**。出现 `PASS` 后，打开控制台列出的 `ray/results/local-.../summary.json`。
 
 1. 第 19–25 行的 `ray.init` 启动本机 Ray，声明三个逻辑 CPU。Windows 主机名的兼容设置只在这次 Python 进程和它的子进程里生效。
-2. 第 33–43 行的 `TorchTrainer` 启动三个训练进程，调用 [train.py](ray/code/train.py#L38) 中的 `train_worker`。报告里三个 `node_id` 相同，三个 `pid` 不同，说明它们在同一个节点上独立运行。
-3. 三个进程每轮分别使用 1,366、1,365、1,365 条有效样本。前 21 步每步合计 192 条，最后一步[排除采样器补齐的两条记录](ray/code/train.py#L71)，共 64 条。每轮同步更新 22 次，六轮共 132 次。
+2. 第 33–43 行的 `TorchTrainer` 启动三个训练进程，调用 [train.py](ray/core/train.py#L38) 中的 `train_worker`。报告里三个 `node_id` 相同，三个 `pid` 不同，说明它们在同一个节点上独立运行。
+3. 三个进程每轮分别使用 1,366、1,365、1,365 条有效样本。前 21 步每步合计 192 条，最后一步[排除采样器补齐的两条记录](ray/core/train.py#L71)，共 64 条。每轮同步更新 22 次，六轮共 132 次。
 4. 驱动进程在第 44 行调用 `evaluate`，重新加载模型，使用另外 1,024 条样本测试。可在这一行打断点，展开 `result.metrics` 和 `result.checkpoint`。
 
 两个本机脚本请依次运行。它们各自启动本机 Ray，退出 `with start_ray()` 时关闭。期间可打开 [本机 Dashboard](http://127.0.0.1:8266) 查看 Worker 日志。若要求登录，在本机终端用 `.\.venv\Scripts\ray.exe get-auth-token` 读取令牌，仅用于本机登录。
 
 ## 第二步，单步调试第一批数据
 
-[debug_batch.py](ray/code/debug_batch.py) 保留原来的双进程采样示例，独立于本机训练的 Worker 数量。在第 22 行左侧点出红点，右键文件选择 **Debug 'debug_batch'**。蓝色高亮是下一条要执行的语句。用 **F8** 执行当前行，用 **Alt+F8** 查看表达式，用 **F9** 继续到下一个断点或结束。
+[debug_batch.py](ray/core/debug_batch.py) 保留原来的双进程采样示例，独立于本机训练的 Worker 数量。在第 22 行左侧点出红点，右键文件选择 **Debug 'debug_batch'**。蓝色高亮是下一条要执行的语句。用 **F8** 执行当前行，用 **Alt+F8** 查看表达式，用 **F9** 继续到下一个断点或结束。
 
 | 走过的行 | 观察什么 | 本机实测 |
 | --- | --- | --- |
@@ -75,9 +75,9 @@ docker compose exec head ray get-auth-token
 docker compose exec -T head ray job submit --address=http://127.0.0.1:8265 -- python /lab/train.py
 ```
 
-命令会跟随作业输出直到结束。可以在 Dashboard 的 **Jobs** 中查看作业，或在另一个终端运行 `docker compose exec head ray status`。训练期间可看到 `2.0/2.0 CPU`，作业结束后资源会释放。修改 `ray/code/train.py` 后直接重新提交即可。
+命令会跟随作业输出直到结束。可以在 Dashboard 的 **Jobs** 中查看作业，或在另一个终端运行 `docker compose exec head ray status`。训练期间可看到 `2.0/2.0 CPU`，作业结束后资源会释放。修改 `ray/core` 后直接重新提交即可。
 
-沿着 [train.py](ray/code/train.py) 阅读时，先看 `main()`，再看每个进程各自执行的 `train_worker()`。
+沿着 [train.py](ray/core/train.py) 阅读时，先看 `main()`，再看每个进程各自执行的 `train_worker()`。
 
 1. `TorchTrainer` 启动两个训练进程。`STRICT_SPREAD` 要求它们位于不同节点。进程编号为 `rank=0` 和 `rank=1`，每次启动时编号与容器的对应关系可能变化。
 2. 两个进程用相同种子生成 4,096 条训练样本。`prepare_data_loader` 添加分布式采样器，每轮打乱顺序后各取 2,048 条。
