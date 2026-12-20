@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spark · Ray Data · 大模型梯度下降 — 交互式技术图谱</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-card: rgba(15, 23, 42, 0.78);
+      --bg-card-solid: #0f172a;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-bright: rgba(148, 163, 184, 0.34);
+      --text: #e2e8f0;
+      --text-muted: #94a3b8;
+      --spark: #f59e0b;
+      --flink: #f43f5e;
+      --ray: #06b6d4;
+      --llm: #8b5cf6;
+      --emerald: #10b981;
+      --blue: #3b82f6;
+      --radius: 16px;
+      --mono: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+      --sans: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: var(--sans);
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(ellipse 80% 50% at 15% 0%, rgba(6, 182, 212, 0.14), transparent 60%),
+        radial-gradient(ellipse 70% 50% at 85% 10%, rgba(139, 92, 246, 0.15), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 50% 100%, rgba(245, 158, 11, 0.08), transparent 60%);
+      color: var(--text);
+      line-height: 1.65;
+      min-height: 100vh;
+    }
+
+    /* Navigation */
+    .navbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(16px);
+      background: rgba(7, 11, 20, 0.82);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+    }
+
+    .navbar-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 1rem;
+      letter-spacing: 0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--ray), var(--llm));
+      box-shadow: 0 0 12px var(--ray);
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links a {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.86rem;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      transition: all 0.2s ease;
+    }
+
+    .nav-links a:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.06);
+      border-color: var(--border);
+    }
+
+    /* Container */
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 40px 24px 80px;
+    }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 28px 16px 48px;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: var(--ray);
+      background: rgba(6, 182, 212, 0.1);
+      border: 1px solid rgba(6, 182, 212, 0.3);
+      padding: 5px 14px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+
+    .hero h1 {
+      font-size: clamp(1.9rem, 4vw, 3rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      background: linear-gradient(120deg, #ffffff 10%, #bae6fd 50%, #c4b5fd 90%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 14px;
+    }
+
+    .hero p {
+      max-width: 720px;
+      margin: 0 auto;
+      color: var(--text-muted);
+      font-size: 1.02rem;
+    }
+
+    /* Section */
+    section {
+      margin-top: 56px;
+      scroll-margin-top: 84px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+
+    .section-num {
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      color: var(--ray);
+    }
+
+    .section-header h2 {
+      font-size: 1.55rem;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+
+    .section-desc {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+      margin-bottom: 22px;
+      max-width: 860px;
+    }
+
+    /* Card */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    @media (max-width: 900px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Pipeline SVG */
+    .pipeline-wrap {
+      overflow-x: auto;
+      padding-bottom: 8px;
+    }
+
+    .pipeline-node {
+      cursor: pointer;
+      transition: transform 0.2s ease, filter 0.2s ease;
+    }
+
+    .pipeline-node:hover {
+      filter: brightness(1.18);
+    }
+
+    .pipeline-node.active rect.node-box {
+      stroke-width: 2.6;
+      filter: drop-shadow(0 0 14px rgba(6, 182, 212, 0.45));
+    }
+
+    .flow-line {
+      stroke-dasharray: 8 8;
+      animation: dashFlow 1.2s linear infinite;
+    }
+
+    @keyframes dashFlow {
+      to {
+        stroke-dashoffset: -32;
+      }
+    }
+
+    .node-detail-panel {
+      margin-top: 20px;
+      padding: 18px 20px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border-bright);
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 20px;
+      align-items: center;
+    }
+
+    @media (max-width: 768px) {
+      .node-detail-panel {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .tag {
+      display: inline-block;
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 6px;
+      margin-right: 6px;
+      margin-bottom: 6px;
+      font-family: var(--mono);
+    }
+
+    .tag-spark { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .tag-ray   { background: rgba(6, 182, 212, 0.16); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.35); }
+    .tag-flink { background: rgba(244, 63, 94, 0.16); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
+    .tag-llm   { background: rgba(139, 92, 246, 0.16); color: #ddd6fe; border: 1px solid rgba(139, 92, 246, 0.35); }
+    .tag-green { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+
+    /* Simulator */
+    .sim-canvas-box {
+      background: #060a12;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      position: relative;
+    }
+
+    .sim-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .btn {
+      font-family: var(--sans);
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border-bright);
+      background: rgba(255, 255, 255, 0.06);
+      color: #f8fafc;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.13);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #0891b2, #6366f1);
+      border-color: transparent;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.12);
+    }
+
+    .btn-amber {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+
+    .btn-violet {
+      background: rgba(139, 92, 246, 0.2);
+      border-color: rgba(139, 92, 246, 0.5);
+      color: #ddd6fe;
+    }
+
+    .btn-emerald {
+      background: rgba(16, 185, 129, 0.2);
+      border-color: rgba(16, 185, 129, 0.5);
+      color: #6ee7b7;
+    }
+
+    /* Comparison Table */
+    table.cmp-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 18px;
+      font-size: 0.9rem;
+    }
+
+    table.cmp-table th,
+    table.cmp-table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    table.cmp-table th {
+      color: #cbd5e1;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    table.cmp-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Code Tabs */
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .tab-btn {
+      padding: 8px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 0.88rem;
+      font-weight: 600;
+      transition: all 0.2s;
+    }
+
+    .tab-btn.active {
+      background: rgba(6, 182, 212, 0.16);
+      border-color: rgba(6, 182, 212, 0.5);
+      color: #67e8f9;
+    }
+
+    pre.code-block {
+      background: #060a12;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.83rem;
+      line-height: 1.6;
+      color: #cbd5e1;
+    }
+
+    .kw { color: #c084fc; }
+    .fn { color: #38bdf8; }
+    .str { color: #86efac; }
+    .cm { color: #64748b; font-style: italic; }
+    .ty { color: #fbbf24; }
+
+    /* Playground */
+    .controls-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 800px) {
+      .controls-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .slider-box {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    .slider-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .slider-label strong {
+      color: #fff;
+      font-family: var(--mono);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--ray);
+      cursor: pointer;
+    }
+
+    .action-bar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      align-items: center;
+    }
+
+    .step-badge {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+
+    .math-cards {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    @media (max-width: 800px) {
+      .math-cards {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .math-card {
+      background: rgba(6, 10, 18, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      transition: border-color 0.25s, box-shadow 0.25s;
+    }
+
+    .math-card.glow-fwd {
+      border-color: rgba(6, 182, 212, 0.7);
+      box-shadow: 0 0 18px rgba(6, 182, 212, 0.2);
+    }
+
+    .math-card.glow-bwd {
+      border-color: rgba(139, 92, 246, 0.75);
+      box-shadow: 0 0 18px rgba(139, 92, 246, 0.22);
+    }
+
+    .math-card.glow-upd {
+      border-color: rgba(16, 185, 129, 0.75);
+      box-shadow: 0 0 18px rgba(16, 185, 129, 0.22);
+    }
+
+    .math-card h4 {
+      font-size: 0.86rem;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .math-card .val {
+      font-family: var(--mono);
+      font-size: 0.92rem;
+      color: #f8fafc;
+      line-height: 1.55;
+    }
+
+    .callout {
+      margin-top: 18px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: rgba(139, 92, 246, 0.09);
+      border-left: 4px solid var(--llm);
+      font-size: 0.9rem;
+      color: #e2e8f0;
+    }
+
+    .footer {
+      text-align: center;
+      margin-top: 64px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 0.84rem;
+    }
+  </style>
+</head>
+<body>
+  <nav class="navbar">
+    <div class="navbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>AI Infra 交互式知识图谱</span>
+      </div>
+      <div class="nav-links">
+        <a href="#pipeline">1. Spark &amp; Ray 架构</a>
+        <a href="#streaming">2. Spark 微批 vs Flink</a>
+        <a href="#backprop">3. 梯度下降实验室</a>
+        <a href="#llm-vs-lr">4. LLM vs 线性回归</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <header class="hero">
+      <div class="hero-badge">RayStudy · 交互式可视化笔记</div>
+      <h1>从大数据引擎到大模型梯度下降</h1>
+      <p>一页看懂 Spark 重度 ETL、微批流与 Flink 的本质差异、Ray Data 异构数据管道，以及大模型反向传播与梯度下降的数学直觉。</p>
+    </header>
+
+    <!-- SECTION 1: PIPELINE -->
+    <section id="pipeline">
+      <div class="section-header">
+        <span class="section-num">01</span>
+        <h2>Spark + 数据湖 + Ray Data 全景协作架构</h2>
+      </div>
+      <p class="section-desc">
+        Spark 与 Ray Data 不是谁取代谁，而是上下游分工：<strong>Spark 充当“数据炼油厂”</strong>做重度结构化清洗，落盘数据湖后，再由 <strong>Ray Data</strong> 接棒做 CPU+GPU 异构加工并高吞吐投喂给训练集群。点击下方任意节点查看职责详情。
+      </p>
+
+      <div class="card">
+        <div class="pipeline-wrap">
+          <svg id="pipelineSvg" viewBox="0 0 1120 190" width="100%" style="min-width: 820px; display: block;">
+            <defs>
+              <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+              </marker>
+            </defs>
+
+            <!-- Connecting animated lines -->
+            <line x1="185" y1="95" x2="235" y2="95" stroke="#f59e0b" stroke-width="2.5" class="flow-line" marker-end="url(#arrowCyan)" />
+            <line x1="425" y1="95" x2="475" y2="95" stroke="#38bdf8" stroke-width="2.5" class="flow-line" marker-end="url(#arrowCyan)" />
+            <line x1="665" y1="95" x2="715" y2="95" stroke="#06b6d4" stroke-width="2.5" class="flow-line" marker-end="url(#arrowCyan)" />
+            <line x1="905" y1="95" x2="950" y2="95" stroke="#8b5cf6" stroke-width="2.5" class="flow-line" marker-end="url(#arrowCyan)" />
+
+            <!-- Node 0: Raw Data -->
+            <g class="pipeline-node" data-node="raw" transform="translate(15, 35)">
+              <rect class="node-box" width="170" height="120" rx="14" fill="#111827" stroke="#64748b" stroke-width="1.5" />
+              <text x="85" y="42" text-anchor="middle" fill="#94a3b8" font-size="12" font-family="monospace">STEP 01</text>
+              <text x="85" y="70" text-anchor="middle" fill="#f8fafc" font-size="15" font-weight="700">原始脏数据</text>
+              <text x="85" y="96" text-anchor="middle" fill="#94a3b8" font-size="12">日志 / 网页 / 多模态</text>
+            </g>
+
+            <!-- Node 1: Spark -->
+            <g class="pipeline-node active" data-node="spark" transform="translate(245, 35)">
+              <rect class="node-box" width="180" height="120" rx="14" fill="rgba(245,158,11,0.12)" stroke="#f59e0b" stroke-width="2" />
+              <text x="90" y="42" text-anchor="middle" fill="#fbbf24" font-size="12" font-family="monospace">STEP 02 · ETL</text>
+              <text x="90" y="70" text-anchor="middle" fill="#fffbeb" font-size="16" font-weight="700">Apache Spark</text>
+              <text x="90" y="96" text-anchor="middle" fill="#fde68a" font-size="12">重度清洗 · 复杂 SQL · 去重</text>
+            </g>
+
+            <!-- Node 2: Lakehouse -->
+            <g class="pipeline-node" data-node="lake" transform="translate(485, 35)">
+              <rect class="node-box" width="180" height="120" rx="14" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1.5" />
+              <text x="90" y="42" text-anchor="middle" fill="#60a5fa" font-size="12" font-family="monospace">STEP 03 · STORAGE</text>
+              <text x="90" y="70" text-anchor="middle" fill="#eff6ff" font-size="15" font-weight="700">数据湖 / 对象存储</text>
+              <text x="90" y="96" text-anchor="middle" fill="#bfdbfe" font-size="12">Parquet / Iceberg / Lance</text>
+            </g>
+
+            <!-- Node 3: Ray Data -->
+            <g class="pipeline-node" data-node="ray" transform="translate(725, 35)">
+              <rect class="node-box" width="180" height="120" rx="14" fill="rgba(6,182,212,0.12)" stroke="#06b6d4" stroke-width="1.5" />
+              <text x="90" y="42" text-anchor="middle" fill="#22d3ee" font-size="12" font-family="monospace">STEP 04 · AI DATA</text>
+              <text x="90" y="70" text-anchor="middle" fill="#ecfeff" font-size="16" font-weight="700">Ray Data</text>
+              <text x="90" y="96" text-anchor="middle" fill="#a5f3fc" font-size="12">CPU+GPU 流水线 · 打标</text>
+            </g>
+
+            <!-- Node 4: GPU Cluster -->
+            <g class="pipeline-node" data-node="gpu" transform="translate(960, 35)">
+              <rect class="node-box" width="145" height="120" rx="14" fill="rgba(139,92,246,0.14)" stroke="#8b5cf6" stroke-width="1.5" />
+              <text x="72" y="42" text-anchor="middle" fill="#c084fc" font-size="12" font-family="monospace">STEP 05</text>
+              <text x="72" y="70" text-anchor="middle" fill="#f5f3ff" font-size="15" font-weight="700">GPU 训练 / RL</text>
+              <text x="72" y="96" text-anchor="middle" fill="#ddd6fe" font-size="12">FSDP · vLLM · GRPO</text>
+            </g>
+          </svg>
+        </div>
+
+        <div id="nodeDetail" class="node-detail-panel"></div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: SPARK MICRO-BATCH VS FLINK -->
+    <section id="streaming">
+      <div class="section-header">
+        <span class="section-num">02</span>
+        <h2>Spark 微批流 vs Flink 真流式（实时动画对比）</h2>
+      </div>
+      <p class="section-desc">
+        直观观察两者的执行差异：<strong>Spark 微批流</strong>按时间窗攒一小批统一高速计算（高吞吐、秒级延迟）；<strong>Flink</strong> 是事件驱动，来一条立刻算一条（毫秒级低延迟）。
+      </p>
+
+      <div class="card">
+        <div class="sim-header">
+          <div>
+            <span class="tag tag-spark">Spark 微批流：攒批 → 批量执行</span>
+            <span class="tag tag-flink">Flink 真流式：事件到达即刻处理</span>
+          </div>
+          <button id="toggleSimBtn" class="btn btn-primary">暂停动画</button>
+        </div>
+
+        <div class="sim-canvas-box">
+          <canvas id="streamCanvas" width="1100" height="230" style="width: 100%; height: auto; display: block;"></canvas>
+        </div>
+
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width: 18%;">对比维度</th>
+              <th style="width: 41%; color: #fcd34d;">Spark（Structured Streaming 微批）</th>
+              <th style="width: 41%; color: #fda4af;">Flink（事件驱动真流式）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>执行方式</strong></td>
+              <td>按时间切片，把数据流切成一个个小批次（每个微批底层仍是一个 RDD/DataFrame），循环高速跑批</td>
+              <td>数据来一条立刻触发算子计算，无需等待攒批</td>
+            </tr>
+            <tr>
+              <td><strong>延迟 vs 吞吐</strong></td>
+              <td><strong>秒级延迟</strong>；批处理摊薄调度开销，<strong>吞吐量高、成本更低</strong></td>
+              <td><strong>毫秒级延迟</strong>；极致实时响应</td>
+            </tr>
+            <tr>
+              <td><strong>容错与状态</strong></td>
+              <td>单微批失败重算该批次，简单直观</td>
+              <td>分布式快照（Checkpoint）保存算子状态，复杂事件时间窗口与乱序处理极强</td>
+            </tr>
+            <tr>
+              <td><strong>选型建议</strong></td>
+              <td>海量语料清洗、数仓加工、离线特征回刷</td>
+              <td>实时风控、实时告警、在线推荐毫秒级特征</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- SQL / Code Comparison -->
+      <div class="card" style="margin-top: 20px;">
+        <div class="sim-header">
+          <h3 style="font-size: 1.1rem;">Spark 朴素批处理 vs 微批流：代码与执行机制</h3>
+          <div class="tabs" style="margin-bottom: 0;">
+            <button class="tab-btn active" data-tab="batch">朴素批处理（读完即走）</button>
+            <button class="tab-btn" data-tab="micro">微批流处理（常驻增量）</button>
+          </div>
+        </div>
+
+        <div id="codeBatch">
+          <pre class="code-block"><span class="cm"># 1. 朴素批处理：执行标准 SQL 聚合，写完静态结果后作业直接退出</span>
+batch_result: <span class="ty">DataFrame</span> = spark.<span class="fn">sql</span>(<span class="str">"""
+    SELECT category, SUM(sales) AS total_sales
+    FROM sales_data
+    GROUP BY category
+"""</span>)
+
+<span class="cm"># 触发一次性全量批处理作业并落盘</span>
+batch_result.write.<span class="fn">mode</span>(<span class="str">"overwrite"</span>).<span class="fn">parquet</span>(<span class="str">"s3://bucket/warehouse/sales_summary/"</span>)</pre>
+        </div>
+
+        <div id="codeMicro" style="display: none;">
+          <pre class="code-block"><span class="cm"># 1. 注册流式临时视图：⚠️ 这里仅做逻辑元数据定义，不会真正启动计算！</span>
+stream_df: <span class="ty">DataFrame</span> = (
+    spark.readStream.<span class="fn">format</span>(<span class="str">"kafka"</span>)
+    .<span class="fn">option</span>(<span class="str">"subscribe"</span>, <span class="str">"sales_stream"</span>)
+    .<span class="fn">load</span>()
+)
+stream_df.<span class="fn">createOrReplaceTempView</span>(<span class="str">"stream_sales"</span>)
+
+<span class="cm"># 2. 编写流式聚合 SQL（依然是惰性逻辑计划）</span>
+stream_agg_df: <span class="ty">DataFrame</span> = spark.<span class="fn">sql</span>(<span class="str">"""
+    SELECT category, SUM(sales) AS total_sales
+    FROM stream_sales
+    GROUP BY category
+"""</span>)
+
+<span class="cm"># 3. 配置输出模式 + 触发器 + 检查点，调用 start() 才真正启动常驻微批流</span>
+query: <span class="ty">StreamingQuery</span> = (
+    stream_agg_df.writeStream
+    .<span class="fn">outputMode</span>(<span class="str">"complete"</span>)
+    .<span class="fn">option</span>(<span class="str">"checkpointLocation"</span>, <span class="str">"s3://bucket/checkpoints/sales_summary/"</span>)  <span class="cm"># 容错与断点续传</span>
+    .<span class="fn">trigger</span>(processingTime=<span class="str">"10 seconds"</span>)                                    <span class="cm"># 每 10 秒切一个微批</span>
+    .<span class="fn">start</span>(<span class="str">"s3://bucket/stream_sink/sales_summary/"</span>)
+)</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: INTERACTIVE BACKPROP & GRADIENT DESCENT -->
+    <section id="backprop">
+      <div class="section-header">
+        <span class="section-num">03</span>
+        <h2>反向传播与梯度下降：交互式实验室</h2>
+      </div>
+      <p class="section-desc">
+        模型公式 <code>ŷ = w × x</code>，损失函数 <code>L = (ŷ - y_真实)²</code>。拖动滑块或点击分步按钮，亲眼看清<strong>正向传播 → 链式法则反向求导 → 权重沿梯度反方向滑向谷底</strong>的全过程。
+      </p>
+
+      <div class="card">
+        <div class="controls-row">
+          <div class="slider-box">
+            <div class="slider-label"><span>输入 x</span><strong id="valX">2.0</strong></div>
+            <input type="range" id="sliderX" min="1" max="5" step="0.5" value="2" />
+          </div>
+          <div class="slider-box">
+            <div class="slider-label"><span>真实目标 y</span><strong id="valY">10.0</strong></div>
+            <input type="range" id="sliderY" min="4" max="20" step="1" value="10" />
+          </div>
+          <div class="slider-box">
+            <div class="slider-label"><span>当前权重 w</span><strong id="valW">3.00</strong></div>
+            <input type="range" id="sliderW" min="0" max="10" step="0.1" value="3" />
+          </div>
+          <div class="slider-box">
+            <div class="slider-label"><span>学习率 η</span><strong id="valLR">0.10</strong></div>
+            <input type="range" id="sliderLR" min="0.01" max="0.20" step="0.01" value="0.10" />
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button id="btnForward" class="btn btn-primary">① 正向传播 (算损失)</button>
+          <button id="btnBackward" class="btn btn-violet">② 反向传播 (链式求导)</button>
+          <button id="btnStep" class="btn btn-emerald">③ 更新权重 (走一步)</button>
+          <button id="btnAuto" class="btn btn-amber">自动迭代 6 步</button>
+          <button id="btnReset" class="btn">重置默认</button>
+          <span class="step-badge" id="stepCounter">已迭代步数: 0</span>
+        </div>
+
+        <div class="grid-2">
+          <!-- Left: Computation Graph SVG -->
+          <div class="sim-canvas-box">
+            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 10px;">
+              <strong>计算图（正向蓝线 / 反向紫线）</strong>
+            </div>
+            <svg id="compGraph" viewBox="0 0 520 260" width="100%" style="display: block;">
+              <defs>
+                <marker id="arrFwd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee" />
+                </marker>
+                <marker id="arrBwd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa" />
+                </marker>
+              </defs>
+
+              <!-- Forward arrows -->
+              <line x1="115" y1="80" x2="165" y2="80" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#arrFwd)" />
+              <line x1="265" y1="80" x2="315" y2="80" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#arrFwd)" />
+              <line x1="415" y1="80" x2="455" y2="80" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#arrFwd)" />
+
+              <!-- Backward arrows -->
+              <path d="M 465 135 Q 435 170 405 170" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-dasharray="5 4" marker-end="url(#arrBwd)" />
+              <line x1="320" y1="170" x2="265" y2="170" stroke="#a78bfa" stroke-width="2.2" stroke-dasharray="5 4" marker-end="url(#arrBwd)" />
+              <line x1="170" y1="170" x2="115" y2="170" stroke="#a78bfa" stroke-width="2.2" stroke-dasharray="5 4" marker-end="url(#arrBwd)" />
+
+              <!-- Nodes -->
+              <rect x="15" y="45" width="100" height="70" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6" />
+              <text x="65" y="70" text-anchor="middle" fill="#94a3b8" font-size="11">参数与输入</text>
+              <text id="gW" x="65" y="92" text-anchor="middle" fill="#f8fafc" font-size="13" font-family="monospace" font-weight="700">w=3.0, x=2</text>
+
+              <rect x="170" y="45" width="95" height="70" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6" />
+              <text x="217" y="70" text-anchor="middle" fill="#94a3b8" font-size="11">预测 ŷ = w×x</text>
+              <text id="gYhat" x="217" y="94" text-anchor="middle" fill="#67e8f9" font-size="15" font-family="monospace" font-weight="700">6.00</text>
+
+              <rect x="320" y="45" width="95" height="70" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6" />
+              <text x="367" y="70" text-anchor="middle" fill="#94a3b8" font-size="11">误差 e = ŷ - y</text>
+              <text id="gErr" x="367" y="94" text-anchor="middle" fill="#fbbf24" font-size="15" font-family="monospace" font-weight="700">-4.00</text>
+
+              <rect x="460" y="45" width="52" height="70" rx="10" fill="rgba(244,63,94,0.16)" stroke="#f43f5e" stroke-width="1.8" />
+              <text x="486" y="70" text-anchor="middle" fill="#fda4af" font-size="11">L=e²</text>
+              <text id="gLoss" x="486" y="94" text-anchor="middle" fill="#fff" font-size="13" font-family="monospace" font-weight="700">16.0</text>
+
+              <!-- Backward derivative boxes -->
+              <rect x="320" y="148" width="85" height="44" rx="8" fill="rgba(139,92,246,0.14)" stroke="#a78bfa" />
+              <text x="362" y="166" text-anchor="middle" fill="#c4b5fd" font-size="10">∂L/∂e = 2e</text>
+              <text id="gDlde" x="362" y="183" text-anchor="middle" fill="#fff" font-size="12" font-family="monospace">-8.00</text>
+
+              <rect x="170" y="148" width="90" height="44" rx="8" fill="rgba(139,92,246,0.14)" stroke="#a78bfa" />
+              <text x="215" y="166" text-anchor="middle" fill="#c4b5fd" font-size="10">∂e/∂ŷ = 1</text>
+              <text id="gDedy" x="215" y="183" text-anchor="middle" fill="#fff" font-size="12" font-family="monospace">× 1</text>
+
+              <rect x="15" y="148" width="98" height="44" rx="8" fill="rgba(16,185,129,0.16)" stroke="#10b981" />
+              <text x="64" y="166" text-anchor="middle" fill="#6ee7b7" font-size="10">梯度 ∂L/∂w</text>
+              <text id="gGrad" x="64" y="183" text-anchor="middle" fill="#fff" font-size="13" font-family="monospace" font-weight="700">-16.00</text>
+
+              <text x="260" y="232" text-anchor="middle" fill="#94a3b8" font-size="11.5" font-family="monospace" id="chainText">
+                链式法则：∂L/∂w = (-8.00) × 1 × 2.0 = -16.00
+              </text>
+            </svg>
+          </div>
+
+          <!-- Right: Loss Curve SVG -->
+          <div class="sim-canvas-box">
+            <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 10px;">
+              <strong>损失函数曲线 L(w) = (w·x - y)² 与下山轨迹</strong>
+            </div>
+            <svg id="lossCurve" viewBox="0 0 520 260" width="100%" style="display: block;"></svg>
+          </div>
+        </div>
+
+        <div class="math-cards">
+          <div id="cardFwd" class="math-card">
+            <h4>① 正向传播结果</h4>
+            <div class="val" id="txtFwd"></div>
+          </div>
+          <div id="cardBwd" class="math-card">
+            <h4>② 反向传播（链式法则）</h4>
+            <div class="val" id="txtBwd"></div>
+          </div>
+          <div id="cardUpd" class="math-card">
+            <h4>③ 下一步权重更新预览</h4>
+            <div class="val" id="txtUpd"></div>
+          </div>
+        </div>
+
+        <div class="callout">
+          <strong>为什么大模型训练比推理吃显存得多？</strong> 因为正向传播时，PyTorch 等框架必须把每一层算出来的<strong>中间激活值（如上面的 ŷ、e）全部缓存在显存里</strong>，留着反向传播按链式法则求偏导用；而推理不需要求梯度，算完一层就能扔掉一层。
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: LLM VS LINEAR REGRESSION -->
+    <section id="llm-vs-lr">
+      <div class="section-header">
+        <span class="section-num">04</span>
+        <h2>大语言模型 vs 线性回归：梯度下降的四大差异</h2>
+      </div>
+      <p class="section-desc">
+        底层动力完全一致（都是用梯度下降把损失压低），但大语言模型相当于把线性回归<strong>放大了几百亿倍、套了多层非线性变换</strong>，并升级了损失函数和优化器。
+      </p>
+
+      <div class="grid-2">
+        <!-- Convex -->
+        <div class="card">
+          <div style="margin-bottom: 12px;">
+            <span class="tag tag-green">线性回归 · 凸函数大碗</span>
+          </div>
+          <svg viewBox="0 0 420 150" width="100%" style="background:#060a12; border-radius:10px; border:1px solid var(--border); margin-bottom:14px;">
+            <path d="M 40 25 Q 210 215 380 25" fill="none" stroke="#10b981" stroke-width="3" />
+            <circle cx="95" cy="74" r="6" fill="#38bdf8" />
+            <path d="M 103 82 L 155 113" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 3" />
+            <circle cx="210" cy="120" r="7" fill="#10b981" />
+            <text x="210" y="142" text-anchor="middle" fill="#6ee7b7" font-size="11">唯一全局最低点（一定能滑到碗底）</text>
+          </svg>
+          <ul style="padding-left: 18px; color: var(--text-muted); font-size: 0.9rem;">
+            <li><strong style="color:#f8fafc;">损失函数：</strong>均方误差（MSE），衡量预测数值差多少</li>
+            <li><strong style="color:#f8fafc;">优化器：</strong>基础梯度下降（GD / SGD）</li>
+            <li><strong style="color:#f8fafc;">数据方式：</strong>数据少时可全量算完再走一步</li>
+          </ul>
+        </div>
+
+        <!-- Non-Convex -->
+        <div class="card">
+          <div style="margin-bottom: 12px;">
+            <span class="tag tag-llm">大语言模型 · 复杂非凸群山地形</span>
+          </div>
+          <svg viewBox="0 0 420 150" width="100%" style="background:#060a12; border-radius:10px; border:1px solid var(--border); margin-bottom:14px;">
+            <path d="M 20 35 C 70 115, 110 115, 150 65 C 185 20, 215 130, 265 122 C 310 115, 330 45, 365 78 C 385 98, 400 70, 410 40" fill="none" stroke="#a78bfa" stroke-width="3" />
+            <circle cx="96" cy="96" r="5" fill="#fbbf24" />
+            <text x="96" y="116" text-anchor="middle" fill="#fde68a" font-size="10">局部小坑</text>
+            <circle cx="262" cy="122" r="7" fill="#a78bfa" />
+            <text x="262" y="142" text-anchor="middle" fill="#ddd6fe" font-size="11">足够深的低谷（效果已极佳）</text>
+          </svg>
+          <ul style="padding-left: 18px; color: var(--text-muted); font-size: 0.9rem;">
+            <li><strong style="color:#f8fafc;">损失函数：</strong><strong>交叉熵损失（Cross-Entropy）</strong>，衡量“预测下一个词”的概率误差</li>
+            <li><strong style="color:#f8fafc;">优化器：</strong><strong>AdamW</strong>（自带惯性动量 + 每个参数自适应步长）</li>
+            <li><strong style="color:#f8fafc;">数据方式：</strong>数万亿 Token 分批采样（<strong>Mini-batch</strong>）反复迭代</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      RayStudy · AI Infra 技术图谱 · 与 <code>spark_ray_llm_notes.md</code> 配套使用
+    </footer>
+  </main>
+
+  <script>
+    // ==========================================
+    // 1. Pipeline Interactive Node Details
+    // ==========================================
+    const pipelineInfo = {
+      raw: {
+        title: "STEP 01 · 原始脏数据（Raw Data）",
+        tags: ["网页爬取", "业务日志", "图文/视频多模态"],
+        tagClass: "tag-spark",
+        desc: "大模型与数仓的源头数据通常体量巨大、格式杂乱、包含大量重复和低质内容，无法直接喂给 GPU 训练。",
+        role: "关键痛点：海量小文件、Schema 不统一、噪声比例高。"
+      },
+      spark: {
+        title: "STEP 02 · Apache Spark（重度 ETL 炼油厂）",
+        tags: ["分布式并行", "复杂 SQL Join", "批处理 / 微批流"],
+        tagClass: "tag-spark",
+        desc: "负责最重的结构化清洗、全局去重、多表关联聚合与字段归一化。即使引入了 Ray Data，Spark 在超大规模 SQL 与成熟数仓生态上依然不可替代。",
+        role: "输出物：规整、分区合理的列式数据，写入数据湖或对象存储。"
+      },
+      lake: {
+        title: "STEP 03 · 数据湖 / 对象存储（解耦枢纽）",
+        tags: ["Parquet", "Iceberg", "Lance", "S3 / OSS"],
+        tagClass: "tag-ray",
+        desc: "作为 Spark 与 Ray Data 之间的标准解耦层。传统结构化表格常用 Parquet/Iceberg，AI 多模态随机读取与向量检索场景越来越多采用 Lance 格式。",
+        role: "核心价值：存算分离、版本可追溯、支持多套训练实验反复复用。"
+      },
+      ray: {
+        title: "STEP 04 · Ray Data（AI 异构数据流水线）",
+        tags: ["CPU+GPU 混部", "流式执行", "模型打标 / Tokenizer"],
+        tagClass: "tag-ray",
+        desc: "从对象存储流式读取规整数据，把 CPU 解码/分词和 GPU 小模型推理（Embedding、质量打分）编排在同一条流水线中并行执行，防止 GPU 训练集群饿死。",
+        role: "定位：Ray 是通用分布式计算框架（Task/Actor），不是传统 DAG 工作流编排器。"
+      },
+      gpu: {
+        title: "STEP 05 · GPU 训练 / 强化学习集群",
+        tags: ["Ray Train", "FSDP / Megatron", "vLLM / GRPO"],
+        tagClass: "tag-llm",
+        desc: "接收 Ray Data 源源不断喂入的 Batch 数据，执行正向传播、反向传播算梯度和 AdamW 权重更新。在 RLHF/GRPO 场景下，Ray 还负责统一调度推理引擎与训练引擎。",
+        role: "核心目标：最大化 GPU 利用率（MFU），稳定压低交叉熵损失。"
+      }
+    };
+
+    function renderNodeDetail(key) {
+      const info = pipelineInfo[key];
+      const panel = document.getElementById("nodeDetail");
+      const tagsHtml = info.tags.map(t => `<span class="tag ${info.tagClass}">${t}</span>`).join("");
+      panel.innerHTML = `
+        <div>
+          <h3 style="font-size:1.1rem; margin-bottom:8px; color:#f8fafc;">${info.title}</h3>
+          <div style="margin-bottom:8px;">${tagsHtml}</div>
+          <p style="font-size:0.92rem; color:#cbd5e1;">${info.desc}</p>
+        </div>
+        <div style="background:rgba(255,255,255,0.04); border:1px solid var(--border); border-radius:10px; padding:14px; font-size:0.88rem; color:#94a3b8;">
+          <strong style="color:#f8fafc; display:block; margin-bottom:6px;">工程要点</strong>
+          ${info.role}
+        </div>
+      `;
+    }
+
+    document.querySelectorAll(".pipeline-node").forEach(node => {
+      node.addEventListener("click", () => {
+        document.querySelectorAll(".pipeline-node").forEach(n => n.classList.remove("active"));
+        node.classList.add("active");
+        renderNodeDetail(node.dataset.node);
+      });
+    });
+    renderNodeDetail("spark");
+
+    // ==========================================
+    // 2. Spark Micro-batch vs Flink Live Canvas
+    // ==========================================
+    const canvas = document.getElementById("streamCanvas");
+    const ctx = canvas.getContext("2d");
+    let simRunning = true;
+    let frame = 0;
+
+    const sparkQueue = [];
+    const sparkBatches = [];
+    const flinkEvents = [];
+
+    document.getElementById("toggleSimBtn").addEventListener("click", (e) => {
+      simRunning = !simRunning;
+      e.target.textContent = simRunning ? "暂停动画" : "继续动画";
+    });
+
+    function drawRoundRect(x, y, w, h, r, fill, stroke) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
+
+    function animateStream() {
+      if (simRunning) {
+        frame++;
+        // Spawn incoming event every 24 frames
+        if (frame % 24 === 0) {
+          sparkQueue.push({ x: 60, y: 58 + (Math.random() * 14 - 7) });
+          flinkEvents.push({ x: 60, y: 170 + (Math.random() * 12 - 6), processed: false });
+        }
+
+        // Update Spark incoming dots -> bucket at x=330
+        for (let i = sparkQueue.length - 1; i >= 0; i--) {
+          sparkQueue[i].x += 3.2;
+          if (sparkQueue[i].x >= 315) {
+            sparkQueue[i].x = 315 + (i % 5) * 14;
+            sparkQueue[i].inBucket = true;
+          }
+        }
+
+        // Trigger Spark micro-batch every 110 frames
+        if (frame % 110 === 0 && sparkQueue.some(d => d.inBucket)) {
+          const count = sparkQueue.filter(d => d.inBucket).length;
+          for (let i = sparkQueue.length - 1; i >= 0; i--) {
+            if (sparkQueue[i].inBucket) sparkQueue.splice(i, 1);
+          }
+          sparkBatches.push({ x: 430, count });
+        }
+
+        // Move Spark batches
+        for (let i = sparkBatches.length - 1; i >= 0; i--) {
+          sparkBatches[i].x += 4.2;
+          if (sparkBatches[i].x > 1020) sparkBatches.splice(i, 1);
+        }
+
+        // Move Flink events continuously
+        for (let i = flinkEvents.length - 1; i >= 0; i--) {
+          flinkEvents[i].x += 4.5;
+          if (flinkEvents[i].x > 520) flinkEvents[i].processed = true;
+          if (flinkEvents[i].x > 1030) flinkEvents.splice(i, 1);
+        }
+      }
+
+      // Render
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Divider
+      ctx.strokeStyle = "rgba(148,163,184,0.16)";
+      ctx.beginPath();
+      ctx.moveTo(20, 115);
+      ctx.lineTo(1080, 115);
+      ctx.stroke();
+
+      // Top lane: Spark Micro-batch
+      ctx.fillStyle = "#fcd34d";
+      ctx.font = "bold 13px sans-serif";
+      ctx.fillText("Spark 微批流 (Structured Streaming)", 24, 26);
+
+      drawRoundRect(300, 36, 120, 50, 10, "rgba(245,158,11,0.12)", "#f59e0b");
+      ctx.fillStyle = "#fde68a";
+      ctx.font = "11px monospace";
+      const countdown = ((110 - (frame % 110)) / 60).toFixed(1);
+      ctx.fillText("攒批窗 " + countdown + "s", 316, 65);
+
+      drawRoundRect(560, 36, 140, 50, 10, "rgba(245,158,11,0.16)", "#f59e0b");
+      ctx.fillStyle = "#fffbeb";
+      ctx.fillText("RDD 批量计算", 588, 65);
+
+      drawRoundRect(940, 36, 120, 50, 10, "rgba(16,185,129,0.12)", "#10b981");
+      ctx.fillStyle = "#6ee7b7";
+      ctx.fillText("Sink 落盘", 970, 65);
+
+      sparkQueue.forEach(d => {
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = "#fbbf24";
+        ctx.fill();
+      });
+
+      sparkBatches.forEach(b => {
+        drawRoundRect(b.x, 45, 76, 32, 8, "#f59e0b", "#fef3c7");
+        ctx.fillStyle = "#0f172a";
+        ctx.font = "bold 11px monospace";
+        ctx.fillText("微批×" + b.count, b.x + 15, 65);
+      });
+
+      // Bottom lane: Flink True Streaming
+      ctx.fillStyle = "#fda4af";
+      ctx.font = "bold 13px sans-serif";
+      ctx.fillText("Flink 真流式 (Event-Driven)", 24, 140);
+
+      drawRoundRect(460, 148, 160, 50, 10, "rgba(244,63,94,0.14)", "#f43f5e");
+      ctx.fillStyle = "#ffe4e6";
+      ctx.font = "11px monospace";
+      ctx.fillText("算子逐条实时计算", 492, 177);
+
+      drawRoundRect(940, 148, 120, 50, 10, "rgba(16,185,129,0.12)", "#10b981");
+      ctx.fillStyle = "#6ee7b7";
+      ctx.fillText("毫秒级输出", 965, 177);
+
+      flinkEvents.forEach(ev => {
+        ctx.beginPath();
+        ctx.arc(ev.x, ev.y, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = ev.processed ? "#34d399" : "#fb7185";
+        ctx.fill();
+      });
+
+      requestAnimationFrame(animateStream);
+    }
+    animateStream();
+
+    // ==========================================
+    // 3. Code Tabs
+    // ==========================================
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const isBatch = btn.dataset.tab === "batch";
+        document.getElementById("codeBatch").style.display = isBatch ? "block" : "none";
+        document.getElementById("codeMicro").style.display = isBatch ? "none" : "block";
+      });
+    });
+
+    // ==========================================
+    // 4. Interactive Backprop & Gradient Descent
+    // ==========================================
+    const sliderX = document.getElementById("sliderX");
+    const sliderY = document.getElementById("sliderY");
+    const sliderW = document.getElementById("sliderW");
+    const sliderLR = document.getElementById("sliderLR");
+
+    let state = { x: 2, y: 10, w: 3, lr: 0.1, steps: 0, history: [3] };
+    let autoTimer = null;
+
+    function highlightCard(phase) {
+      ["cardFwd", "cardBwd", "cardUpd"].forEach(id => {
+        const el = document.getElementById(id);
+        el.classList.remove("glow-fwd", "glow-bwd", "glow-upd");
+      });
+      if (phase === "fwd") document.getElementById("cardFwd").classList.add("glow-fwd");
+      if (phase === "bwd") document.getElementById("cardBwd").classList.add("glow-bwd");
+      if (phase === "upd") document.getElementById("cardUpd").classList.add("glow-upd");
+    }
+
+    function renderPlayground() {
+      const { x, y, w, lr, steps } = state;
+      const yhat = w * x;
+      const err = yhat - y;
+      const loss = err * err;
+      const dlde = 2 * err;
+      const grad = dlde * 1 * x;
+      const wNext = w - lr * grad;
+
+      // Sliders & labels
+      document.getElementById("valX").textContent = x.toFixed(1);
+      document.getElementById("valY").textContent = y.toFixed(1);
+      document.getElementById("valW").textContent = w.toFixed(2);
+      document.getElementById("valLR").textContent = lr.toFixed(2);
+      sliderW.value = Math.max(0, Math.min(10, w));
+      document.getElementById("stepCounter").textContent = `已迭代步数: ${steps}`;
+
+      // Graph texts
+      document.getElementById("gW").textContent = `w=${w.toFixed(2)}, x=${x.toFixed(1)}`;
+      document.getElementById("gYhat").textContent = yhat.toFixed(2);
+      document.getElementById("gErr").textContent = err.toFixed(2);
+      document.getElementById("gLoss").textContent = loss > 999 ? loss.toExponential(1) : loss.toFixed(1);
+      document.getElementById("gDlde").textContent = dlde.toFixed(2);
+      document.getElementById("gGrad").textContent = grad.toFixed(2);
+      document.getElementById("chainText").textContent =
+        `链式法则：∂L/∂w = (${dlde.toFixed(2)}) × 1 × ${x.toFixed(1)} = ${grad.toFixed(2)}`;
+
+      // Math cards
+      document.getElementById("txtFwd").innerHTML =
+        `ŷ = ${w.toFixed(2)} × ${x.toFixed(1)} = <strong>${yhat.toFixed(2)}</strong><br/>` +
+        `误差 e = ${yhat.toFixed(2)} - ${y.toFixed(1)} = <strong>${err.toFixed(2)}</strong><br/>` +
+        `损失 L = e² = <strong style="color:#fda4af;">${loss.toFixed(2)}</strong>`;
+
+      document.getElementById("txtBwd").innerHTML =
+        `∂L/∂e = 2e = ${dlde.toFixed(2)}<br/>` +
+        `∂e/∂ŷ = 1, ∂ŷ/∂w = x = ${x.toFixed(1)}<br/>` +
+        `梯度 ∂L/∂w = <strong style="color:#c4b5fd;">${grad.toFixed(2)}</strong>`;
+
+      const dirText = grad < -0.01 ? "梯度为负 → w 应增大" : (grad > 0.01 ? "梯度为正 → w 应减小" : "已到达最低点！");
+      document.getElementById("txtUpd").innerHTML =
+        `${dirText}<br/>` +
+        `w_新 = ${w.toFixed(2)} - ${lr.toFixed(2)} × (${grad.toFixed(2)})<br/>` +
+        `w_新 = <strong style="color:#6ee7b7;">${wNext.toFixed(2)}</strong> (新预测 ${(wNext * x).toFixed(2)})`;
+
+      drawLossCurve();
+    }
+
+    function drawLossCurve() {
+      const svg = document.getElementById("lossCurve");
+      const { x, y, w, history } = state;
+      const wStar = y / x;
+      const wMin = Math.max(-1, wStar - 4.5);
+      const wMax = wStar + 4.5;
+
+      const maxLoss = Math.max(
+        Math.pow(wMin * x - y, 2),
+        Math.pow(wMax * x - y, 2),
+        Math.pow(w * x - y, 2),
+        10
+      );
+
+      const padL = 44, padR = 20, padT = 20, padB = 34;
+      const W = 520, H = 260;
+      const mapX = (val) => padL + ((val - wMin) / (wMax - wMin)) * (W - padL - padR);
+      const mapY = (val) => H - padB - (Math.min(val, maxLoss) / maxLoss) * (H - padT - padB);
+
+      let pathD = "";
+      for (let i = 0; i <= 80; i++) {
+        const wi = wMin + (i / 80) * (wMax - wMin);
+        const li = Math.pow(wi * x - y, 2);
+        pathD += (i === 0 ? "M " : "L ") + `${mapX(wi).toFixed(1)} ${mapY(li).toFixed(1)} `;
+      }
+
+      const curL = Math.pow(w * x - y, 2);
+      const cx = mapX(w);
+      const cy = mapY(curL);
+
+      // History trail
+      let trailHtml = "";
+      history.slice(-10).forEach((hw, idx) => {
+        const hl = Math.pow(hw * x - y, 2);
+        const opacity = 0.25 + (idx / 10) * 0.55;
+        trailHtml += `<circle cx="${mapX(hw).toFixed(1)}" cy="${mapY(hl).toFixed(1)}" r="3.8" fill="#38bdf8" opacity="${opacity.toFixed(2)}" />`;
+      });
+
+      svg.innerHTML = `
+        <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#334155" stroke-width="1.2" />
+        <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - padB}" stroke="#334155" stroke-width="1.2" />
+        <line x1="${mapX(wStar).toFixed(1)}" y1="${padT}" x2="${mapX(wStar).toFixed(1)}" y2="${H - padB}" stroke="rgba(16,185,129,0.4)" stroke-dasharray="4 4" />
+        <path d="${pathD}" fill="none" stroke="#38bdf8" stroke-width="2.5" />
+        ${trailHtml}
+        <circle cx="${mapX(wStar).toFixed(1)}" cy="${mapY(0).toFixed(1)}" r="5" fill="#10b981" />
+        <text x="${mapX(wStar).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#6ee7b7" font-size="11" font-family="monospace">最优 w*=${wStar.toFixed(2)}</text>
+        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7" fill="#f43f5e" stroke="#fff" stroke-width="2" />
+        <text x="${Math.min(W - 70, Math.max(70, cx)).toFixed(1)}" y="${Math.max(32, cy - 14).toFixed(1)}" text-anchor="middle" fill="#fff" font-size="11" font-family="monospace">当前 w=${w.toFixed(2)}, L=${curL.toFixed(1)}</text>
+        <text x="16" y="130" fill="#64748b" font-size="11" transform="rotate(-90 16 130)">Loss</text>
+      `;
+    }
+
+    function stepOnce() {
+      const { x, y, w, lr } = state;
+      const grad = 2 * (w * x - y) * x;
+      state.w = w - lr * grad;
+      state.steps += 1;
+      state.history.push(state.w);
+      highlightCard("upd");
+      renderPlayground();
+    }
+
+    sliderX.addEventListener("input", () => { state.x = parseFloat(sliderX.value); state.history = [state.w]; renderPlayground(); });
+    sliderY.addEventListener("input", () => { state.y = parseFloat(sliderY.value); state.history = [state.w]; renderPlayground(); });
+    sliderW.addEventListener("input", () => { state.w = parseFloat(sliderW.value); state.history = [state.w]; renderPlayground(); });
+    sliderLR.addEventListener("input", () => { state.lr = parseFloat(sliderLR.value); renderPlayground(); });
+
+    document.getElementById("btnForward").addEventListener("click", () => { highlightCard("fwd"); renderPlayground(); });
+    document.getElementById("btnBackward").addEventListener("click", () => { highlightCard("bwd"); renderPlayground(); });
+    document.getElementById("btnStep").addEventListener("click", stepOnce);
+
+    document.getElementById("btnAuto").addEventListener("click", () => {
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+      let count = 0;
+      autoTimer = setInterval(() => {
+        stepOnce();
+        count++;
+        if (count >= 6) { clearInterval(autoTimer); autoTimer = null; }
+      }, 420);
+    });
+
+    document.getElementById("btnReset").addEventListener("click", () => {
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+      state = { x: 2, y: 10, w: 3, lr: 0.1, steps: 0, history: [3] };
+      sliderX.value = 2; sliderY.value = 10; sliderW.value = 3; sliderLR.value = 0.1;
+      highlightCard("fwd");
+      renderPlayground();
+    });
+
+    renderPlayground();
+  </script>
+</body>
+</html>

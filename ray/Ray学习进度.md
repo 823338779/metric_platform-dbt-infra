@@ -1,19 +1,214 @@
 # Ray 学习进度
 
-更新于 2026-12-19
+更新于 2026-12-20
+
+## 30 分钟看懂 Ray 怎样工作
+
+**目标**　你在 PyCharm 里按一次运行，为什么两个进程能一起训练出一个模型？30 分钟后，试着根据输出讲清楚这个过程。
+
+**当前学到第一章。** 每次只学一章，先理解概念，读几行代码，预测结果，再用 PyCharm 验证。答完章末问题再继续。全程使用项目的 `.venv`，不用 Docker。各章示例共用端口 8266，等上一个退出后再开始下一个。
+
+### 第一章 · Ray 在哪里运行（0–5 分钟）
+
+Ray 让一个 Python 程序能组织多个进程，在一台或多台机器上协作。读一个 Ray 项目时，从上往下问三个问题。
+
+```text
+想完成什么？    Data 处理数据    Train 训练    Tune 比较配置    Serve 提供预测
+                     ↓              ↓               ↓               ↓
+怎样分工？      Ray Core 把工作交给进程执行，管理依赖、资源和结果
+                                    ↓
+在哪里跑？      Ray 集群提供节点、CPU、GPU 和内存，单台电脑也能组成集群
+```
+
+上面四个库按需组合。比如 Tune 可以启动多次 Train 训练。你的例子直接用 PyTorch 加载数据、用 Ray Train 组织训练，保存模型就能在本地评估。
+
+**先看资源。** 打开 [train_local.py 的 start_ray](code/train_local.py#L14)，三个脚本都用它启动本机 Ray。`address="local"` 在本机启动一个新集群，`num_cpus=3` 声明三个可供 Ray 调度的逻辑 CPU。
+
+在 PyCharm 的 Terminal 里，从项目根目录进入 `ray/code`，用项目解释器打开 Python。
+
+```powershell
+Set-Location -LiteralPath .\ray\code
+..\..\.venv\Scripts\python.exe
+```
+
+在 Python 提示符下输入下面几行，最后多按一次回车结束 `with`。先猜节点数和 CPU 数会不会相同。
+
+```python
+import ray
+from train_local import start_ray
+
+with start_ray():
+    print("节点数", sum(1 for node in ray.nodes() if node["Alive"]))
+    print("逻辑 CPU", ray.cluster_resources()["CPU"])
+```
+
+**本机结果**　`节点数 1`，`逻辑 CPU 3.0`。退出 `with` 后本机 Ray 自动关闭。输入 `exit()` 回到终端。
+
+- **Driver** 是运行这段 Python 代码的主进程，它发起工作。
+- **节点** 是提供计算资源的运行环境。本次只有本机这一个节点，它也负责集群管理。
+- **逻辑 CPU** 是 Ray 用于安排工作的资源数量。`cluster_resources()` 显示的是资源总量。
+- **Worker** 是执行工作的进程。这段代码只查看资源，还没有提交训练。后面由 `num_workers` 指定训练进程数。
+
+**本章停在这里。** 假设三个训练进程已各占 1 个 CPU，此时再提交一项需要 1 个 CPU 的工作，会立即运行、等待资源，还是自动增加节点？假设这台电脑没有启用自动扩容。
+
+<details>
+<summary>第二章 · 谁提交工作，谁拿到结果（5–10 分钟）</summary>
+
+下面的片段从现有脚本中提取并补充了类型标注。请在 PyCharm 中调试完整脚本，按 F8 单步，按 F9 继续。
+
+**实验一**　在 [debug_batch.py 第 23 行](code/debug_batch.py#L23) 设断点，右键 Debug。先预测一下，执行完第一行后，`refs` 里已经是样本编号了吗？
+
+```python
+refs: list[ray.ObjectRef[list[int]]] = [first_ids.remote(rank) for rank in range(2)]
+ids0: list[int]
+ids1: list[int]
+ids0, ids1 = ray.get(refs)
+```
+
+1. **谁提需求？** PyCharm 启动的主进程叫 Driver。它连续提交两次 `first_ids.remote(rank)`，分别传入 0 和 1，先收到两个结果引用 `ObjectRef`。
+2. **谁决定何时执行？** Ray 检查输入是否就绪、节点是否有足够资源。资源暂时不足时，任务可以排队。
+3. **谁执行？** 节点上的 Worker 进程运行函数，每次返回 64 个样本编号。两次提交可以并行，也可能复用同一个进程。
+4. **结果去哪儿？** Driver 用 `ray.get(refs)` 按引用顺序拿到两组编号，需要时会等待。如果后面还有任务要用结果，也可以直接把引用作为下一个任务的参数，让 Ray 管理依赖。
+
+**验证**　停在第 23 行时，展开 `refs`，能看到两个引用。按 F8 执行取值，再用 Alt+F8 查看 `len(ids0), len(ids1), len(set(ids0) & set(ids1))`。预期是 `(64, 64, 0)`。按 F9 跑完，控制台中两批编号分别以 `[1061, 3924, 227]` 和 `[1635, 4082, 1726]` 开头。这个脚本只把取编号交给 Ray，后面的一次参数更新在主进程中计算。
+
+**对照本机**　一个节点能运行多个进程。当前唯一的节点是 Head，既承担集群管理工作，也能执行任务。增加 Worker 节点能提供更多资源。CPU 和 GPU 是进程申请的资源。
+
+</details>
+
+<details>
+<summary>第三章 · 什么时候需要记住状态（10–15 分钟）</summary>
+
+**实验二**　在 [debug_actor.py 第 42 行](code/debug_actor.py#L42) 设断点，右键 Debug。A 和 B 从 0 开始。看最后一次调用的接收者，猜三个结果。
+
+```python
+a: ActorHandle[SampleCounter] = SampleCounter.remote()
+b: ActorHandle[SampleCounter] = SampleCounter.remote()
+a_first: ray.ObjectRef[int] = a.add.remote(64)
+a_second: ray.ObjectRef[int] = a.add.remote(64)
+b_first: ray.ObjectRef[int] = b.add.remote(64)
+actor_totals: list[int] = ray.get([a_first, a_second, b_first])
+```
+
+**验证**　先看 `task_totals`，按 F8 取回 `actor_totals`，再对照下面两行。
+
+| 需求 | 提交的工作 | 本机结果 |
+| --- | --- | --- |
+| Task 做一次独立计算 | 两次都给 `add_batch` 传入 0 和 64 | `[64, 64]` |
+| Actor 多次使用同一份状态 | 给计数器 A 加两次 64，给 B 加一次 64 | `[64, 128, 64]` |
+
+要找同一个计数器继续加，就保留 `ActorHandle`。只想取某一次加法的结果，就保留那次调用的 `ObjectRef`。A 两次访问同一个计数器，所以第二次得到 128。B 从自己的 0 开始。按 F9 结束实验。
+
+</details>
+
+<details>
+<summary>第四章 · 三个进程怎样训练一个模型（15–23 分钟）</summary>
+
+**实验三**　目标是从 4,096 条样本中学出两个权重和一个偏置。运行 [train_local.py](code/train_local.py#L33)，在第 44 行停下。先猜一下，三份训练代码会得到几组不同的参数？下面省略了本地保存路径配置。
+
+```python
+trainer: TorchTrainer = TorchTrainer(
+    train_worker,
+    train_loop_config={"expected_nodes": 1},
+    scaling_config=train.ScalingConfig(num_workers=3, use_gpu=False),
+)
+result: train.Result = trainer.fit()
+```
+
+`train_worker` 是交给 Ray Train 的普通函数。`num_workers=3` 指定运行三份，`fit()` 发起训练并等待结果。这里的 `expected_nodes` 是示例自己用来核对节点数的参数。先读 [train_worker 的主流程](code/train.py#L38)，再沿第 54–57 行依次看 [训练一轮](code/train.py#L60)、[核对样本和模型](code/train.py#L91)、[上报指标并保存模型](code/train.py#L121)。
+
+```python
+optimizer.zero_grad()  # 清掉上一步的梯度
+error_sum: torch.Tensor = nn.functional.mse_loss(model(x[:local_rows]), y[:local_rows], reduction="sum")
+loss: torch.Tensor = error_sum * (world_size / batch_rows)
+loss.backward()        # 计算本批梯度，DDP 在这里同步各进程的梯度
+optimizer.step()       # 各自用同步后的梯度更新模型
+```
+
+```text
+Driver 调用 trainer.fit()
+       ↓
+Ray Train 组织三个训练进程，各运行同一个 train_worker
+       ├─ rank 0    有效 1,366 条    末步 22 条    模型副本 A
+       ├─ rank 1    有效 1,365 条    末步 21 条    模型副本 B
+       └─ rank 2    有效 1,365 条    末步 21 条    模型副本 C
+                         ↓ 每一步
+PyTorch DDP 同步梯度，各进程分别更新参数，副本保持一致
+                         ↓ 六轮后
+rank 0 保存一个模型 → Driver 重载模型 → 用 1,024 条新样本评估
+```
+
+**分清职责**　Ray Core 调度计算，Ray Train 启动训练进程、配置分布式环境并收集指标和检查点。这个例子里，PyTorch 的采样器决定各进程读取哪些样本，DDP 负责同步梯度。前 21 步每步合计 192 条，最后一步合计 64 条，每轮同步更新 22 次。
+
+**为什么三个进程会报样本重复？** 4,096 除以 3 余 1。[PyTorch 的采样器](https://docs.pytorch.org/docs/2.12/data.html#torch.utils.data.distributed.DistributedSampler)默认补齐两条，使每个进程都拿到 1,366 条。第一轮补的是编号 1061 和 1635。[训练循环](code/train.py#L71)在计算损失前排除补位，按全局有效条数计算梯度，保留[逐条计数检查](code/train.py#L93)。
+
+**验证**　在第 44 行用 Alt+F8 查看 `result.metrics["workers"]`。三条记录的 `node_id` 相同、`pid` 不同、`rows` 合计 4,096、`params` 相同。按 F9 完成评估，测试 MSE 约为 0.01037。可对照本机的[三进程报告](results/local-20261220-130110/summary.json)和[双进程报告](../results/local-20261219-172753/summary.json)。
+
+</details>
+
+<details>
+<summary>第五章 · 换个需求，该用哪个库（23–27 分钟）</summary>
+
+这一节只读三个 API，对照刚才的训练任务。下面是独立的小例子，彼此没有调用关系。
+
+| 新需求 | 代码入口 | 实际作用 |
+| --- | --- | --- |
+| [Ray Data](https://docs.ray.io/en/latest/data/api/doc/ray.data.range.html) 准备数据 | `data.range(4096, override_num_blocks=2)` | 创建包含编号的数据集，指定两个数据块。这里先用编号演示 |
+| [Ray Tune](https://docs.ray.io/en/latest/tune/api/doc/ray.tune.grid_search.html) 比较学习率 | `tune.grid_search([0.01, 0.05])` | 声明候选值。运行试验时让训练函数读取各自的学习率，再用验证集比较 |
+| [Ray Serve](https://docs.ray.io/en/latest/serve/getting-started.html) 提供在线预测 | `serve.run(Predictor.bind())` | 部署事先定义好的预测服务。服务加载模型，处理请求，返回预测 |
+
+**课内验证范围**　已在本机执行下面的 Data 和 Tune 片段。数据集有 4,096 条，前三行的 `id` 是 0、1、2。Tune 返回搜索配置，当前 [train.py](code/train.py#L48) 的学习率仍固定为 0.05。完整调参和 Serve 部署留到后续实验，项目里尚未定义 `Predictor`。
+
+```python
+from ray import data, tune
+from train_local import start_ray
+
+with start_ray():
+    ids: data.Dataset = data.range(4096, override_num_blocks=2)
+    print(ids.count(), ids.take(3))
+    print(tune.grid_search([0.01, 0.05]))
+```
+
+**想一想**　两个学习率，每组都用两个训练进程，需要多少资源？假设每个训练进程申请 1 个 CPU，只计算训练进程。两组一起跑需要 4 个 CPU。当前本机 Ray 声明了 3 个逻辑 CPU，可以让两组依次跑。每组内部同步梯度，组与组之间独立。
+
+</details>
+
+<details>
+<summary>第六章 · 合上文档复述（27–30 分钟）</summary>
+
+1. 一个节点为什么能跑三个训练 Worker？如果再提交一项需要 CPU 的工作，它会怎样？
+2. 想让同一个计数器继续加 64，应该保留哪个对象？想拿上次的结果呢？
+3. 两个进程各读一半数据，为什么最后只保存一个模型？如果要比较两个学习率，应该改用什么组织实验？
+
+<details>
+<summary>展开核对答案</summary>
+
+1. 节点提供资源，Worker 是进程。本例三个进程各申请 1 个 CPU。三个 CPU 都被占用时，额外的 CPU 任务需要等资源释放。
+2. 保留 `ActorHandle` 继续调用，保留 `ObjectRef` 获取某次调用的结果。
+3. DDP 在每步同步梯度，两个副本的参数一致。用 Tune 组织两次独立试验，每次都可以交给 Train。
+
+</details>
+
+**下一课**　用已有的 4,096 条样本体验 Ray Data，观察数据怎样分批交给训练进程。后续按 Data → Train → Tune → Serve 做小实验，遇到具体问题再回查 Core。每次先看输入、分工和输出。
+
+</details>
+
+参考 [Ray 的三层结构](https://docs.ray.io/en/latest/ray-overview/index.html#ray-framework)、[集群角色](https://docs.ray.io/en/latest/cluster/key-concepts.html)、[Core 核心概念](https://docs.ray.io/en/latest/core/key-concepts.html)和 [Ray Train 的工作流程](https://docs.ray.io/en/latest/train/overview.html)。
+
+---
+
+## 分模块进度与详细笔记（按需查阅）
 
 ```text
 Ray 生态
-├── Ray Core        👈 当前学习阶段 · Actor
-├── Ray Data        ⏳ 待学习
+├── Ray Core        ✅ 已练习 Task、ObjectRef、Actor
+├── Ray Data        ⏳ 已预览编号数据集，下一课练习分批处理
 ├── Ray Train       ⏸️ 已学到训练函数分发
-├── Ray Tune        ⏳ 待学习
+├── Ray Tune        ⏳ 已预览搜索配置，待运行试验
 └── Ray Serve       ⏳ 待学习
 ```
 
-**本节回到 Ray Core，学习 Actor。** 打开 [debug_actor.py 第 35 行](code/debug_actor.py#L35)，观察同一个计数器连续收到两批样本后，为什么能记住第一批的数量。
-
-Ray Train 暂停在 [train.py 第 29 行](code/train.py#L29) 的 `rank = dist.get_rank()`，后续从这里继续。
+Ray Core 的源码追踪停在 `ActorClass.remote()`。Ray Train 的调试记录保留在 [train.py 第 39 行](code/train.py#L39) 的 `rank = dist.get_rank()`。两处都可以在需要时回看。
 
 ## 1. Ray Core
 
@@ -22,13 +217,13 @@ Ray Train 暂停在 [train.py 第 29 行](code/train.py#L29) 的 `rank = dist.ge
 在 [debug_batch.py](code/debug_batch.py) 里，主进程提交两个 Task，拿到两组样本编号后复算第一次参数更新。节点提供 CPU 等资源，Worker 是执行代码的进程，Task 是一次函数调用。两个短 Task 可以复用同一进程。
 
 1. [第 12 行](code/debug_batch.py#L12) **定义函数时**，`@ray.remote` 把原始函数包装成 `RemoteFunction` 实例。带配置的 `@ray.remote(num_cpus=1)` 会先用 `functools.partial` 固定配置，随后由 Python 传入原函数。
-2. [第 21 行](code/debug_batch.py#L21) 通过 [start_ray()](code/train_local.py#L14) **启动本机 Ray**，声明两个逻辑 CPU。退出 `with` 时，Python 自动调用上下文管理器的清理逻辑。需要查看 Dashboard 地址时，可以写成 `with start_ray() as ctx`，再查看 `ctx.dashboard_url`。
+2. [第 21 行](code/debug_batch.py#L21) 通过 [start_ray()](code/train_local.py#L14) **启动本机 Ray**，按 `num_cpus` 声明逻辑 CPU。退出 `with` 时，Python 自动调用上下文管理器的清理逻辑。需要查看 Dashboard 地址时，可以写成 `with start_ray() as ctx`，再查看 `ctx.dashboard_url`。
 3. [第 22 行](code/debug_batch.py#L22) **提交任务时**，`first_ids.remote(rank)` 通过实例属性 `self.remote = _remote_proxy` 进入 `_remote()`，最终调用 `submit_task()`。Ray 根据依赖和资源安排执行，主进程先拿到结果引用。
 4. [第 23 行](code/debug_batch.py#L23) **取回结果时**，`ray.get(refs)` 按引用列表的顺序取回两个结果，必要时等待。即使主进程暂停在这一行，任务也可能已经完成。
 
 读源码时遇到的 Python 知识点包括函数对象、装饰器、闭包、`__call__`、`@wraps` 和偏函数。`Union[RemoteFunction, ActorClass]` 表示返回值可能是这两种类型中的一种，`@overload` 描述不同的调用签名。PyCharm 如果跳到 `ActorClass.remote`，可以用 `first_ids.remote.__code__.co_name` 验证实际入口为 `_remote_proxy`。复习时可对照项目里的[带参数装饰器](../pythonStudy/decorator/03_decorator_with_args.py)和[装饰器返回对象](../pythonStudy/decorator/04_non_function_return.py)。
 
-### 正在学习的 Actor 实验
+### 已练习的 Actor 实验
 
 [debug_actor.py](code/debug_actor.py) 沿用每批 64 条样本的设定，只传数量。它复用 `start_ray()` 启动本机 Ray，整个实验只提交普通任务和 Actor 方法调用。
 
@@ -53,7 +248,7 @@ Ray Train 暂停在 [train.py 第 29 行](code/train.py#L29) 的 `rank = dist.ge
 
 ## 2. Ray Data
 
-目前的 [数据加载代码](code/train.py#L32) 使用 PyTorch 的 `TensorDataset`、`DataLoader` 和分布式采样器。已验证的样本分片属于 PyTorch 部分，Ray Data 还待学习。
+目前的 [数据加载代码](code/train.py#L43) 使用 PyTorch 的 `TensorDataset`、`DataLoader` 和分布式采样器。已验证的样本分片属于 PyTorch 部分，Ray Data 还待学习。
 
 - [ ] 用实验中的 4,096 条样本创建 Ray Dataset，按批次处理数据，用样本编号检查是否有重复或遗漏。
 - [ ] 将数据集交给 Ray Train，比较每个 Worker 读取的数据分片与当前 PyTorch 采样结果。
@@ -64,7 +259,7 @@ Ray Train 暂停在 [train.py 第 29 行](code/train.py#L29) 的 `rank = dist.ge
 
 已在 PyCharm 单步跟踪主进程（Driver），并通过源码、任务记录和日志确认了 Worker 如何恢复并调用训练函数。尚未在 Worker 内部单步调试。恢复学习时，对照 [debug_batch.py 第 22 行](code/debug_batch.py#L22) 的 `first_ids.remote(rank)`，看看训练进程如何在没有手动传入 `rank` 的情况下获得编号。
 
-在 [train_local.py 第 35–36 行](code/train_local.py#L35)，`ScalingConfig(num_workers=2, use_gpu=False)` 请求两个 CPU 训练进程，各自拥有模型副本。`expected_nodes=1` 由 [训练函数第 67 行](code/train.py#L67) 用来校验实际节点数。
+原双进程实验在 [train_local.py 第 35–36 行](code/train_local.py#L35)，使用 `ScalingConfig(num_workers=2, use_gpu=False)` 请求两个 CPU 训练进程，各自拥有模型副本。当前本机改为三个进程，`expected_nodes=1` 仍由 [检查函数第 110 行](code/train.py#L110) 用来校验实际节点数。
 
 **`train_worker` 是普通 Python 函数。** Ray Train 在内部把 `RayTrainWorker` 类包装成 Actor，再远程调用每个 Actor 的 `run_train_fn` 方法。
 
@@ -89,15 +284,15 @@ Ray Train 暂停在 [train.py 第 29 行](code/train.py#L29) 的 `rank = dist.ge
 
 ### 下一次在 Worker 中逐行验证
 
-主进程的调试器只能直接跟进 Driver 调用栈。要观察 [train_worker](code/train.py#L28) 内的局部变量，需要把调试器附加到训练进程。
+主进程的调试器只能直接跟进 Driver 调用栈。要观察 [train_worker](code/train.py#L38) 内的局部变量，需要把调试器附加到训练进程。
 
 | 进度 | 代码位置 | 要验证的问题 |
 | --- | --- | --- |
-| 暂停位置 | [第 29 行](code/train.py#L29) | PyTorch 进程组在哪里初始化？两个进程的 `dist.get_rank()` 和 `dist.get_world_size()` 分别返回什么？ |
-| 待调试 | [第 30–46 行](code/train.py#L30) | `prepare_data_loader`、`prepare_model` 分别做了什么？`set_epoch` 如何影响每轮的采样顺序？ |
-| 待调试 | [第 49–53 行](code/train.py#L49) | 输入和损失不同，为什么分布式数据并行（DDP）在 `backward()` 后得到一致的梯度？执行 `step()` 后参数是否一致？ |
-| 待调试 | [第 58–74 行](code/train.py#L58) | 显式的 `all_reduce` 和 `all_gather_object` 各自汇总什么？与反向传播时的梯度同步有什么区别？ |
-| 待调试 | [第 83–91 行](code/train.py#L83) 和 [第 113–122 行](code/train.py#L113) | 为什么每个进程都调用 `train.report`，只有 rank 0 写检查点？Driver 怎样重载模型并评估？ |
+| 暂停位置 | [第 39 行](code/train.py#L39) | PyTorch 进程组在哪里初始化？各进程的 `dist.get_rank()` 和 `dist.get_world_size()` 分别返回什么？ |
+| 待调试 | [第 40–53 行](code/train.py#L40) | `prepare_data_loader`、`prepare_model` 分别做了什么？`set_epoch` 如何影响每轮的采样顺序？ |
+| 待调试 | [train_one_epoch 第 71–83 行](code/train.py#L71) | 输入和损失不同，为什么分布式数据并行（DDP）在 `backward()` 后得到一致的梯度？执行 `step()` 后参数是否一致？ |
+| 待调试 | [check_epoch 第 91–118 行](code/train.py#L91) | 显式的 `all_reduce` 和 `all_gather_object` 各自汇总什么？与反向传播时的梯度同步有什么区别？ |
+| 待调试 | [report_epoch 第 121–138 行](code/train.py#L121) 和 [第 160–169 行](code/train.py#L160) | 为什么每个进程都调用 `train.report`，只有 rank 0 写检查点？Driver 怎样重载模型并评估？ |
 
 ## 4. Ray Tune
 
@@ -116,12 +311,12 @@ Ray Train 暂停在 [train.py 第 29 行](code/train.py#L29) 的 `rank = dist.ge
 | 实验 | 做了什么 | 验证到哪一步 |
 | --- | --- | --- |
 | [debug_batch.py](code/debug_batch.py) | 用 Ray Core 提交两个取样本编号的 Task，在主进程复算一次参数更新 | 看到了两个 `ObjectRef`、两组样本编号、损失、梯度和更新前后的权重 |
-| [train_local.py](code/train_local.py) | 在一个 Ray 节点上启动两个 CPU 训练进程，共用 [train_worker](code/train.py#L28) | 在 PyCharm 单步调试了 Driver，结合 Ray 任务记录和 Worker 日志验证了两次分发、六轮训练和模型重载 |
-| [train.py 的 main()](code/train.py#L94) | 在此前的 [Docker 实验](../compose.yaml) 中连接已有集群，用 `STRICT_SPREAD` 把两个训练进程放到不同节点 | 已验证跨容器训练。三个容器共享同一台物理机，尚未测量多机加速比 |
+| [train_local.py](code/train_local.py) | 在一个 Ray 节点上启动两个 CPU 训练进程，共用 [train_worker](code/train.py#L38) | 在 PyCharm 单步调试了 Driver，结合 Ray 任务记录和 Worker 日志验证了两次分发、六轮训练和模型重载 |
+| [train.py 的 main()](code/train.py#L141) | 在此前的 [Docker 实验](../compose.yaml) 中连接已有集群，用 `STRICT_SPREAD` 把两个训练进程放到不同节点 | 已验证跨容器训练。三个容器共享同一台物理机，尚未测量多机加速比 |
 
 ### 第一批样本和第一次参数更新
 
-学习任务是用两个特征拟合 `y = 3 × x₁ − 2 × x₂ + 0.5 + 噪声`。[samples()](code/train.py#L21) 生成合成数据，训练集有 4,096 条，测试集用另一个种子生成 1,024 条。目标参数是 `[3, -2, 0.5]`。
+学习任务是用两个特征拟合 `y = 3 × x₁ − 2 × x₂ + 0.5 + 噪声`。[samples()](code/train.py#L22) 生成合成数据，训练集有 4,096 条，测试集用另一个种子生成 1,024 条。目标参数是 `[3, -2, 0.5]`。
 
 #### 为什么独立打乱却不会重复？
 
@@ -139,7 +334,7 @@ Ray Train 暂停在 [train.py 第 29 行](code/train.py#L29) 的 `rank = dist.ge
 
 [调试版第 31–39 行](code/debug_batch.py#L31) 在主进程计算两批等大样本的平均损失，调用一次 `backward()` 和一次 `step()`。第一批损失分别为 `4.775331` 和 `4.632288`。第一个权重按 SGD 规则更新为 `0.540610 − 0.05 × (−1.650458) ≈ 0.623133`。
 
-完整训练中，每个进程每步读取 64 条，两个进程合计 128 条。每轮同步更新 `4096 ÷ 128 = 32` 次，六轮共 192 次。两个进程各自应用同一份平均梯度。
+原双进程训练中，每个进程每步读取 64 条，两个进程合计 128 条。每轮同步更新 `4096 ÷ 128 = 32` 次，六轮共 192 次。两个进程各自应用同一份平均梯度。
 
 ### 历史训练结果
 
