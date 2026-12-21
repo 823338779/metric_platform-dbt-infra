@@ -57,6 +57,7 @@ class CatalogService:
     def read_build(self, build: StoredBuild) -> bytes:
         """存储层负责解压和摘要校验，JSON 字段与封存内容保持一致。"""
         try:
+            # 输出集合包含本次 dbt build 的 Manifest，先检查构建已成功并取得 output_set_id。
             manifest = ManifestCapture.read(self.artifacts, require_build_output(build))
         except (ValueError, KeyError) as error:
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, UNREADABLE_CATALOG_MESSAGE, 503) from error
@@ -105,24 +106,30 @@ class CatalogService:
                 following = write_cursor(scope, selected[-1].resource_id)
 
     def resource(self, build_id: UUID | str, resource_id: str) -> ResourceView:
-        # 一次读取固定构建的 Manifest，取得完整节点和对应源码路径。
+        # 用同一条构建记录定位两份快照，确保节点和源码对应同一次构建。
         build, manifest = self.read(build_id)
+        # 从 EXECUTION 中的 Manifest 还原 dbt 资源图，无需访问临时工程目录。
         client = DbtClient(manifest)
         try:
+            # resource 返回 dbt 解析后的节点，模型的 raw_code 可能已去除文件首尾空白。
             resource = client.resource(resource_id)
+            # 用节点的 original_file_path 定位原文件。多个资源可以指向同一个 YAML 文件。
             path = client.source_path(resource_id)
         except DbtInternalError as error:
             raise ServiceError(strings.RESOURCE_NOT_FOUND, RESOURCE_BUILD_CONFLICT_MESSAGE, 404) from error
         except Exception as error:
             raise ServiceError(strings.ARTIFACT_UNAVAILABLE, UNREADABLE_CATALOG_MESSAGE, 503) from error
 
-        # 无源码证据时仍返回节点；已有快照读取失败则保留明确错误，不掩盖损坏。
+        # 没有源码路径或输入快照时，仍返回资源节点，source 保持为空。
         source = None
         if path and build.input_set_id:
             try:
+                # 从 SOURCE 读取整个文件，保留 Git 中的注释、模板和换行，即使远端分支变化也不受影响。
                 content = self.artifacts.read_file(build.input_set_id, path).decode("utf-8")
             except (ValueError, KeyError) as error:
+                # 已有快照却读不到文件时报告错误，用 raw_code 回填会掩盖文件缺失或损坏。
                 raise ServiceError(strings.SOURCE_UNAVAILABLE, UNAVAILABLE_SOURCE_MESSAGE, 503) from error
+            # source.path 和 source.content 分别返回工程相对路径和完整的 UTF-8 文本。
             source = ResourceSourceView(path=path, content=content)
         # 物理字段权限只接受同一已封存集合的服务端清单，不使用节点声明的列定义。
         try:

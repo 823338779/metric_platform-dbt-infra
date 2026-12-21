@@ -137,6 +137,7 @@ class JobStore:
             build = self._authorized(session, build_id, token)
             if build is None:
                 raise ValueError("execution lease is no longer valid")
+            # 构建首次解析后锁定提交，防止不同尝试把同一个构建指向不同版本。
             if build.commit_sha is not None and build.commit_sha != commit_sha:
                 raise ValueError("commitSha is immutable after resolution")
             build.commit_sha = commit_sha
@@ -187,13 +188,17 @@ class JobStore:
             job = self._authorized(session, build_id, token)
             if not job:
                 return False
+            # 按 capture 返回的集合 ID 检查源码已封存，且归属当前构建的工程。
             source = session.get(ArtifactSet, set_id)
             if not source or source.state != strings.SEALED or source.project_id != job.project_id:
                 raise ValueError(INVALID_SOURCE_SET_MESSAGE)
+            # 允许重试沿用同一份快照，拒绝将已绑定的输入替换成另一份。
             if job.input_set_id is not None and job.input_set_id != str(set_id):
                 raise ValueError(IMMUTABLE_JOB_INPUT_MESSAGE)
+            # 记录 SOURCE 集合 ID，后续执行和资源详情接口都通过它定位原始文件。
             job.input_set_id = set_id
             if project_digest is not None:
+                # 保存 Git 导出时计算的工程摘要，输出发布前会再次核对。
                 job.project_digest = project_digest
             return True
 
@@ -217,6 +222,7 @@ class JobStore:
                     return False
                 if output_set_id is None:
                     raise ValueError(REQUIRED_BUILD_OUTPUT_MESSAGE)
+                # 锁定待发布的 EXECUTION 集合，确认它由当前尝试生成，防止误用其他尝试的产物。
                 output = session.get(ArtifactSet, output_set_id, with_for_update=True, populate_existing=True)
                 if (not output or output.producer_attempt_id != job.current_attempt_id
                         or output.kind != strings.EXECUTION):
@@ -233,6 +239,7 @@ class JobStore:
                     or output.toolchain_version != job.toolchain_version
                 ):
                     raise ValueError(BUILD_SOURCE_EVIDENCE_CONFLICT_MESSAGE)
+                # 先只取相对路径，检查输出集合中是否包含资源查询所需的 target/manifest.json。
                 files = set(
                     session.scalars(
                         select(ArtifactFile.relative_path).where(ArtifactFile.set_id == output_set_id)
@@ -243,8 +250,9 @@ class JobStore:
                 if seal is None:
                     from .artifacts import ArtifactStore
                     seal = ArtifactStore(self.db).seal
+                # 将当前事务传给 ArtifactStore.seal，文件校验和状态变更与下方的构建更新一起提交。
                 seal(output_set_id, session)
-                # 封存校验可能耗时；提交前重新 fencing，失效时连同已封存文件状态一起回滚。
+                # 封存校验可能耗时，提交前再核对租约。若已失效，回滚本次封存和构建更新。
                 if not self._authorized(session, build_id, token):
                     raise _FinishLeaseLost
                 session.execute(
@@ -258,6 +266,7 @@ class JobStore:
                 )
                 job.build_status = strings.SUCCEEDED
                 job.phase = "COMPLETE"
+                # 发布后，资源查询通过 output_set_id 读取 Manifest，通过 input_set_id 读取文件原文。
                 job.output_set_id = output_set_id
                 job.finished_at = func.clock_timestamp()
                 job.error_code = job.error_detail = None
@@ -305,7 +314,7 @@ class JobStore:
             return True
 
     def recover(self) -> int:
-        # 恢复只处理过期租约，健康实例的 strings.RUNNING 任务不会被启动流程打断。
+        """处理当前租约已过期的构建，返回本轮处理的构建数。"""
         with self.db.fact_session() as session:
             jobs = session.scalars(
                 select(Build)
@@ -321,33 +330,26 @@ class JobStore:
                 .order_by(Build.created_at)
                 .with_for_update(of=Build, skip_locked=True)
             ).all()
+            # 循环中无需回读修改，退出 fact_session 时由 Session 在提交前统一刷新。
             for job in jobs:
-                attempt = (
-                    session.get(RuntimeAttempt, job.current_attempt_id, with_for_update=True)
-                    if job.current_attempt_id
-                    else None
-                )
-                external = bool(attempt and attempt.execution_stage == strings.EXTERNAL)
-                if attempt:
-                    attempt.state = strings.EXPIRED_UNCONFIRMED if external else strings.STOPPED
-                    attempt.finished_at = func.clock_timestamp()
-                    attempt.stop_confirmed_at = None if external else func.clock_timestamp()
-                    session.flush()
-                retry = (
-                    job.attempt_no < job.max_attempts
-                    and job.retry_policy != strings.NEVER
-                    and not external
-                )
-                if retry:
+                # 上面的 EXISTS 已确认当前执行记录存在，按构建、执行记录的顺序加锁。
+                attempt = session.scalars(
+                    select(RuntimeAttempt).where(RuntimeAttempt.attempt_id == job.current_attempt_id).with_for_update()
+                ).one()
+                # 租约过期无法证明外部 SQL 已停止，自动重试可能导致重复写入。
+                external = attempt.execution_stage == strings.EXTERNAL
+                attempt.state = strings.EXPIRED_UNCONFIRMED if external else strings.STOPPED
+                attempt.finished_at = func.clock_timestamp()
+                attempt.stop_confirmed_at = None if external else func.clock_timestamp()
+
+                if not external and job.retry_policy != strings.NEVER and job.attempt_no < job.max_attempts:
                     job.build_status = strings.QUEUED
                     job.current_attempt_id = None
                     delay = 5 if job.attempt_no <= 1 else 15
                     job.available_at = func.clock_timestamp() + timedelta(seconds=delay)
-                    session.flush()
                 else:
-                    code = strings.EXECUTION_OUTCOME_UNKNOWN if external else strings.LEASE_EXPIRED
                     job.build_status = strings.OUTCOME_UNKNOWN if external else strings.FAILED
-                    job.error_code = code
+                    job.error_code = strings.EXECUTION_OUTCOME_UNKNOWN if external else strings.LEASE_EXPIRED
                     job.error_detail = JobErrorDetail(external_outcome_unknown=external).model_dump(
                         mode="json", by_alias=True, exclude_unset=True,
                     )

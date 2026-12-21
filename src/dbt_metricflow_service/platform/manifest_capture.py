@@ -70,7 +70,9 @@ class ManifestCapture:
     def __call__(self, manifest: Manifest) -> None:
         # 每次命令使用独立实例；失败的捕获不保留旧快照。
         self._content, self._manifest = None, None
+        # 把 result.manifest 转成 dbt 的可序列化结构，保留模型节点的源码路径和代码字段。
         writable = manifest.writable_manifest()
+        # 按 dbt 产物格式导出字典，先保留显式空值，再根据字段默认值精简。
         payload = writable.to_dict(
             omit_none=False, context={ARTIFACT_CONTEXT: True},
         )
@@ -79,9 +81,11 @@ class ManifestCapture:
             payload["nodes"].values(), payload["functions"].values(),
             chain.from_iterable((payload.get("disabled") or {}).values()),
         )
+        # 只在序列化副本中移除临时路径，保留 original_file_path 供资源详情定位原文。
         for resource in resources:
             for field in RUNTIME_PATH_FIELDS:
                 resource.pop(field, None)
+        # 省略可以按默认值恢复的空字段，保留 meta 等用户字典中的键和列表元素。
         _omit_empty_defaults(writable, payload)
         # dbt 从资源 ID 和组名生成这三张索引，空列表的键可在读取时精确补回。
         for key in ("parent_map", "child_map", "group_map"):
@@ -90,14 +94,17 @@ class ManifestCapture:
                 populated = {name: links for name, links in edges.items() if links}
                 if len(populated) != len(edges):
                     payload[key] = populated
+                    # 记录稀疏存储标记，DbtClient 读取时据此补回无关联资源的空列表。
                     payload[SPARSE_EDGE_MAPS] = True
         # 子项全部省略后，继续省略已变空的顶层映射。
         for key in MANIFEST_MAPS:
             if payload.get(key) == {}:
                 del payload[key]
+        # 将精简后的 Manifest 编码成 UTF-8 字节，大小限制按压缩前的内容计算。
         content = json.dumps(payload, cls=JSONEncoder, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(content) > self.max_file_bytes:
             raise ValueError(MANIFEST_TOO_LARGE)
+        # 分别保留 SDK 对象和待入库的 JSON 字节，后续字段采集和持久化共用同一份内容。
         self._manifest = manifest
         self._content = content
 
@@ -119,15 +126,20 @@ class ManifestCapture:
         policy_catalog: bytes | None = None,
     ) -> str:
         """将内存快照和工程作为同一产物集合保存，不读取磁盘 Manifest。"""
+        # 取出本次调用生成的 Manifest 字节，避免使用工程目录里残留的旧版本。
         content = self.content
+        # 根据执行副本的 dbt_project.yml 计算集合内的相对路径。
         config = load_dbt_project(project)
         target = config.target_path or strings.TARGET_DIRECTORY
         path = f"{target}/manifest.json"
-        # 两份内存产物和格式标记在同一事务封存，仓库同名文件无法覆盖实际列目录。
+        # 以相对路径传入内存文件，ArtifactStore.capture 遇到同名磁盘文件时优先使用这里的字节。
         memory_files = {path: content}
+        # 将服务端采集的物理字段清单与 Manifest 放在同一个输出集合。
         if policy_catalog is not None:
             memory_files[POLICY_PATH] = policy_catalog
+            # 记录字段清单的格式版本，读取时用它区分服务端采集的清单和普通工程文件。
             metadata = (metadata or ArtifactMetadata()).model_copy(update={"format_version": POLICY_FORMAT})
+        # project 提供磁盘上的模型等工程文件，memory_files 补入本次构建的内存产物。
         return artifacts.capture(
             project_id, project, producer_attempt_id=producer_attempt_id, kind=strings.EXECUTION,
             metadata=metadata, memory_files=memory_files,
@@ -136,4 +148,5 @@ class ManifestCapture:
     @staticmethod
     def read(artifacts: ArtifactStore, set_id: str) -> bytes:
         """仅传递已解压并校验完整性的原文，不解析 Manifest 内容。"""
+        # 使用构建的 output_set_id 定位封存的 target/manifest.json，解压和完整性校验由存储层完成。
         return artifacts.read_file(set_id, strings.MANIFEST_PATH)

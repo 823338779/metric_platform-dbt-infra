@@ -91,8 +91,9 @@ class Worker:
         execution = asyncio.create_task(self.executor.execute(job))
         heartbeat = asyncio.create_task(self._heartbeat(job, execution))
         try:
+            # BuildExecutor 已写入执行快照并清理临时目录，返回的 output_set_id 指向待封存集合。
             result = await execution
-            # 在同一事务中封存产物，并在构建记录上写入成功状态和产物 ID。
+            # 把租约和封存方法交给 JobStore.finish，在同一事务中校验产物、记录输出集合并标记构建成功。
             await asyncio.to_thread(
                 self.jobs.finish, job.build_id, job.lease_token,
                 output_set_id=result.output_set_id, seal=self.artifacts.seal,

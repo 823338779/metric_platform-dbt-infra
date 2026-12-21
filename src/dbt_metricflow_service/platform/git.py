@@ -47,6 +47,7 @@ def _git(directory: Path, *args: str, limit: int = MAX_TREE_BYTES) -> bytes:
     command = ["git", *GIT_OPTIONS, "-C", str(directory), *args]
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
+        # 保留 Git 的标准输出字节，读取 blob 时避免文本解码或换行转换改变文件内容。
         process = subprocess.run(command, capture_output=True, timeout=60, env=environment, check=True)
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError("Git 固定版本读取失败") from error
@@ -69,6 +70,7 @@ def remote_head(repository: str, branch_name: str, temp_root: Path) -> str | Non
     """成功读取但 ref 不存在返回 None；网络失败保持异常，不能当删除。"""
     temp_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="head-", dir=temp_root) as directory:
+        # 先用 ls-remote 查询指定分支的提交号，这一步只取引用信息。
         raw = _git(Path(directory), "ls-remote", "--heads", "--", repository, "refs/heads/" + branch_name)
     rows = [line.split() for line in raw.decode().splitlines() if line]
     exact = [parts[0] for parts in rows if len(parts) == 2 and parts[1] == "refs/heads/" + branch_name]
@@ -109,27 +111,35 @@ def resolve_commit(binding: ProjectBinding, commit_sha: str, work_root: Path) ->
     """读取受控 remote 的精确提交并计算源码摘要。"""
     if not SHA_REGEX.fullmatch(commit_sha):
         raise ValueError("固定版本无效")
+    # 首次准备源码时还没有预期摘要，本次计算的摘要将随源码集合关联到构建记录。
     return _resolve_revision(binding, commit_sha, None, work_root)
 
 
 def _resolve_revision(
     binding: ProjectBinding, commit_sha: str, expected_digest: str | None, work_root: Path,
 ) -> tuple[Path, str]:
+    # 将仓库内的工程目录转成路径前缀，仓库根目录对应空前缀。
     prefix = _prefix(binding.project_subdir)
     if not binding.remote or not binding.project_id or not binding.profile_binding_id:
         raise ValueError("平台项目绑定无效")
     root = work_root.resolve()
     root.mkdir(parents=True, exist_ok=True)
+    # 临时裸仓库只用于读取 Git 对象，离开此作用域就会清理。
     with tempfile.TemporaryDirectory(prefix="git-", dir=root) as cache_name:
         cache = Path(cache_name)
+        # 裸仓库没有工作树，后面按 dbt 工程配置挑选需要导出的文件。
         _git(cache, "init", "--bare")
+        # 按构建已固定的 SHA 拉取提交，避免再次解析可能已变化的分支。
         _git(cache, "fetch", "--no-tags", "--", binding.remote, commit_sha)
+        # 读取本次 fetch 得到的提交号，再和请求的 SHA 逐字比较。
         fetched = _git(cache, "rev-parse", "--verify", "FETCH_HEAD").decode().strip()
         if not SHA_REGEX.fullmatch(fetched):
             raise ValueError("Git 版本无效")
         if fetched != commit_sha:
             raise ValueError("Git did not return the requested commit")
+        # 递归列出该提交下的文件，-z 用空字节分隔条目，文件名中的空格和换行会保留。
         raw = _git(cache, "ls-tree", "-r", "-z", commit_sha, "--", prefix[:-1] if prefix else ".")
+        # 用工程相对路径索引文件模式和 blob ID，此时还没有把文件内容写到磁盘。
         entries: dict[str, tuple[str, str]] = {}
         for item in raw.split(b"\0"):
             if not item:
@@ -139,19 +149,23 @@ def _resolve_revision(
                 mode, kind, blob = metadata.split(" ")
             except ValueError as error:
                 raise ValueError("dbt 项目输入无效") from error
+            # 只接收普通文件和可执行文件，拒绝符号链接、子模块等条目。
             if kind != "blob" or mode not in {"100644", "100755"} or not SHA_REGEX.fullmatch(blob):
                 raise ValueError("dbt 项目输入无效")
             if prefix and not raw_path.startswith(prefix):
                 continue
+            # 去掉仓库内的工程前缀，使路径与 dbt 的 original_file_path 对应。
             relative = raw_path[len(prefix):]
             if any(part in {"", ".", ".."} for part in relative.split("/")):
                 raise ValueError("dbt 项目输入无效")
             entries[relative] = (mode, blob)
         if strings.DBT_PROJECT_FILE not in entries:
             raise ValueError("dbt_project.yml 缺失")
+        # 先从 Git 对象库读取 dbt_project.yml，确定模型、宏、测试等资源目录。
         project_yaml = NativeProject.model_validate(
             yaml.safe_load(_git(cache, "cat-file", "-p", entries[strings.DBT_PROJECT_FILE][1]))
         )
+        # 遵循项目自定义的 model-paths 等配置，避免只采集默认的 models 目录。
         folders = [_prefix(value) for value in project_yaml.resource_paths()]
         # 单次 build 不安装依赖；工程中已提交的安装目录必须随固定源码还原。
         folders.append(_prefix(project_yaml.packages_install_path))
@@ -165,9 +179,11 @@ def _resolve_revision(
             for package in dependencies.packages:
                 if package.local is not None:
                     folders.append(_prefix(package.local))
+        # 保留工程根配置文件以及资源和依赖目录下的文件，排除仓库中其余内容。
         entries = {path: item for path, item in entries.items()
                    if path in ROOT_PROJECT_FILES or any(path.startswith(folder) for folder in folders)}
         digest = hashlib.sha256()
+        # 按固定顺序对路径、文件模式和 blob ID 求摘要，用于核对构建输入和输出的来源。
         for relative, (mode, blob) in sorted(entries.items()):
             digest.update(relative.encode("utf-8") + b"\0" + f"{mode} {blob}".encode("utf-8") + b"\0")
         if expected_digest is not None and digest.hexdigest() != expected_digest:
@@ -176,16 +192,22 @@ def _resolve_revision(
         from ..storage.artifacts import _check_paths
 
         _check_paths(list(entries))
+        # 导出目录独立于临时裸仓库，保留到 BuildExecutor 完成 SOURCE 采集。
         destination = Path(tempfile.mkdtemp(prefix="run-", dir=root))
         try:
             for relative, (mode, blob) in entries.items():
+                # 复用工程相对路径，以便后续在 runtime_artifact_file 中按同一路径检索。
                 target = destination.joinpath(*relative.split("/"))
                 target.parent.mkdir(parents=True, exist_ok=True)
+                # 以二进制方式独占创建文件，保留 Git 中的编码、空白和原始换行。
                 with target.open("xb") as stream:
+                    # cat-file 直接返回该 blob 的字节，模型中的 Jinja 表达式此时尚未渲染。
                     stream.write(_git(cache, "cat-file", "-p", blob))
+                # Git 将可执行位记录在文件模式中，导出时单独恢复。
                 if mode == "100755":
                     target.chmod(0o755)
             return destination, digest.hexdigest()
         except Exception:
+            # 导出中途失败时调用方尚未拿到目录路径，由这里清理已写出的文件。
             shutil.rmtree(destination)
             raise

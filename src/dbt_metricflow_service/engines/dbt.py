@@ -89,15 +89,19 @@ class DbtClient:
         self, project: Path, profiles: Path, *, target: str | None = None,
         target_path: Path | None = None, callbacks: list[Callable[[EventMsg], None]] | None = None,
     ) -> DbtResult:
+        # 将还原的工程和临时 profile 分别传给 dbt，模型文件从 project 目录读取。
         args = ["build", "--project-dir", str(project),
                 "--profiles-dir", str(profiles)]
         if target is not None:
             args.extend(["--target", target])
         if target_path is not None:
+            # 指定本次构建的输出目录，后续采集执行快照时使用同一路径。
             args.extend(["--target-path", str(target_path)])
+        # 将 dbtRunner 的返回对象交给执行层，执行层从 result.manifest 获取本次资源图。
         return self.invoke(args, callbacks=callbacks)
 
     def resource(self, resource_id: str) -> JsonObject:
+        # 按资源 ID 导出节点。SQL 模型的 raw_code 保留模板，编译后可从 compiled_code 读取生成的 SQL。
         return cast(JsonObject, self._manifest.expect(resource_id).to_dict(omit_none=False))
 
     def lineage(self, selector: str, *, project: Path, profiles: Path) -> list[JsonObject]:
@@ -116,6 +120,7 @@ class DbtClient:
         return [cast(JsonObject, json.loads(item)) for item in cast(list[str], result.result)]
 
     def source_path(self, resource_id: str) -> str:
+        # 使用 dbt 记录的原始文件位置，并将 Windows 分隔符转换为快照使用的正斜杠。
         return self._manifest.expect(resource_id).original_file_path.replace("\\", "/")
 
     def semantic_manifest(self) -> PydanticSemanticManifest:
