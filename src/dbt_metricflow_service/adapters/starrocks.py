@@ -81,29 +81,18 @@ STARROCKS_ADAPTER = strings.STARROCKS_ADAPTER
 STARROCKS_UUID_SQL: Final[str] = 'UUID()'
 
 
-# 两条受管执行路径共用此方法，统一用预编译游标执行带权限参数的 SQL。
-# 调用方通过 with _policy_cursor(...) as cursor 取得已经 execute 的游标。
-# handle 是已打开的数据库连接；query 是完成策略改写的 SQL 与参数。
+# 共用预编译游标上下文：执行权限改写后的参数化 SQL，并在退出 with 时自动释放游标。
 @contextmanager
 def _policy_cursor(handle: MySQLConnectionAbstract, query: SecuredQuery) -> Iterator[MySQLCursorAbstract]:
-    # Linux C 扩展的 buffered=False 无法覆盖 dbt 连接的 buffered=True；
-    # 用公开的 cursor_class 参数选择二进制预编译游标，纯 Python 驱动可直接覆盖。
-    # 检查实际连接类所属模块，按 C 扩展和纯 Python 实现选择游标。
+    # C 扩展驱动下 buffered=False 无法覆盖 dbt 连接默认的 buffered=True，需显式指定预编译游标类。
     if type(handle).__module__ == DRIVER_C_EXT:
-        # 仅 C 扩展分支导入其专用预编译游标，避免另一实现不需要的导入。
         from mysql.connector.cursor_cext import CMySQLCursorPrepared
 
-        # 显式指定游标类型，避免连接默认 buffered=True 与预编译游标发生冲突。
         prepared = handle.cursor(cursor_class=CMySQLCursorPrepared)
-    # 非 C 扩展时，直接通过公开的 cursor 参数配置预编译游标。
     else:
-        # prepared=True 使用预编译协议；buffered=False 不要求驱动一次缓冲全部行。
         prepared = handle.cursor(prepared=True, buffered=False)
-    # 进入游标的上下文；离开 with 时由游标负责释放自身资源。
     with prepared as cursor:
-        # SQL 模板与权限值分开传给驱动，例如 store_id IN (?) 与参数元组 ('001',)。
         cursor.execute(query.sql, query.parameters)
-        # 把已执行的游标交给调用者读取列描述和结果；调用方退出 with 后结束上下文。
         yield cursor
 
 
