@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 · dbt 与 MetricFlow 指标定义实验室</title>
+<style>
+:root{color-scheme:light;--paper:#f2f5f4;--surface:#fff;--ink:#172f34;--muted:#53676a;--line:#cdd9d6;--accent:#146d63;--accent-soft:#dceee9;--warn:#91482d;--warn-soft:#ffeedf;--code:#163137;--round:15px}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:5rem}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.8 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft Yahei",sans-serif}
+a{color:#09655e;text-underline-offset:.22em}a:hover{color:#073b38}a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #e1a347;outline-offset:3px}
+::selection{background:#a9d9cd;color:#102b2a}code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:.88em}code{overflow-wrap:anywhere}pre{background:var(--code);color:#eaf9f5;border-radius:12px;padding:1.2rem;overflow:auto;line-height:1.65;margin:1rem 0;white-space:pre-wrap;overflow-wrap:anywhere}pre code{font-size:1em}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,5vw,3.8rem);line-height:1.14;letter-spacing:-.025em;max-width:850px;font-weight:780}h2{font-size:clamp(1.45rem,3vw,2.35rem);line-height:1.3;letter-spacing:-.02em}h3{font-size:1.14rem;line-height:1.5;margin:1.8rem 0 .55rem}
+p{margin:.7rem 0;max-width:75ch}.small{font-size:.91rem;color:var(--muted)}.hero{background:#22454a;color:#f3faf7;padding:3.25rem max(1.2rem,calc((100vw - 1080px)/2));padding-bottom:2.6rem}.hero p{max-width:67ch;color:#cce4dd;margin:1.05rem 0 1.25rem;font-size:1.07rem}.hero a{color:#ddf9ee}.hero nav{display:flex;gap:1.4rem;flex-wrap:wrap;font-size:.92rem}.hero .section-num{font-weight:600;color:#c1ddd7;font-size:.96rem}
+.toc{position:sticky;top:0;z-index:4;display:flex;gap:.45rem;overflow:auto;align-items:center;padding:.65rem max(1.1rem,calc((100vw - 1080px)/2));background:rgba(242,245,244,.98);border-bottom:1px solid var(--line);white-space:nowrap}.toc a{font-size:.88rem;color:var(--ink);text-decoration:none;padding:.3rem .65rem;border-radius:5px}.toc a:hover{background:var(--accent-soft);color:var(--accent)}
+main{max-width:1080px;margin:auto;padding:0 1.25rem 4rem}section{margin:2rem 0 3rem;padding:1.6rem 0 2rem;border-bottom:1px solid var(--line)}.intro{color:var(--muted);margin-top:.6rem}.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.3rem;align-items:start}.lab{margin-top:1.2rem;background:var(--surface);border:1px solid var(--line);border-radius:var(--round);padding:1.35rem;min-width:0}.lab h3:first-child{margin-top:0}.callout{margin:1.1rem 0;padding:.9rem 1.1rem;border:1px solid #b7d8cd;border-radius:12px;background:var(--accent-soft);font-size:.96rem}.warning{background:var(--warn-soft);border-color:#edc4ab;color:#6b3d26}.callout p{margin:0}
+.flow{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;margin:1.1rem 0}.node{display:flex;flex-direction:column;gap:.25rem;flex:1;min-width:130px;padding:.7rem .9rem;background:#e3efeb;border:1px solid #bfd4cb;border-radius:10px;line-height:1.5}.node b{font-size:.92rem}.node span{font-size:.82rem;color:var(--muted)}.arrow{font-size:1.25rem;color:#43867c;flex:none}.flow .node.output{background:var(--accent);color:#fff;border-color:var(--accent)}.flow .node.output span{color:#e0f1ed}
+.scroll-table{overflow-x:auto;margin:1rem 0;border:1px solid var(--line);border-radius:10px;background:#fff}.scroll-table table{border-collapse:collapse;min-width:100%;white-space:nowrap;font-size:.92rem;line-height:1.55}th,td{padding:.65rem .85rem;text-align:left;vertical-align:top;border-bottom:1px solid #dfe7e4;font-variant-numeric:tabular-nums}th{background:#e9f1ee;font-weight:650;color:#325452}tbody tr:last-child td{border-bottom:0}.wrap-table td{white-space:normal;min-width:100px}
+.ok{background:#e2f2eb;color:#184b3e}.muted-row{color:#637075;background:#f4f5f5}.bad{background:#ffefdf;color:#7c4329}
+fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-weight:700;font-size:.9rem;margin-bottom:.5rem}.controls{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;margin:.9rem 0}.control{display:flex;flex-direction:column;gap:.28rem;min-width:0}.check{display:flex;align-items:center;gap:.52rem;line-height:1.5}.check input{accent-color:var(--accent);width:1.15rem;height:1.15rem;flex:none}select,button{font:inherit}select,button,.tab{border:1px solid #a2bbb4;background:#fff;color:var(--ink);padding:.53rem .83rem;border-radius:8px;cursor:pointer;font-size:.95rem}button:hover,select:hover{border-color:var(--accent)}button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}button{line-height:1.5}.btns{display:flex;gap:.45rem;flex-wrap:wrap;margin:.65rem 0}.tab{display:inline-block}.chip{padding:.12rem .5rem;display:inline-block;color:#245951;background:#dfeeea;border-radius:20px;font-size:.83rem;font-weight:600}.chip.warn{color:#854526;background:#ffe5d3}
+.result{margin-top:1rem;padding:1.05rem;border-top:1px solid var(--line);background:#eff7f4;border-radius:8px;font-size:.96rem}.result strong{font-size:1.3rem;font-variant-numeric:tabular-nums}.result .stat{font-weight:720;font-size:1.65rem;color:var(--accent);line-height:1.3}.subline{display:flex;gap:1rem;flex-wrap:wrap;align-items:baseline}.subline span{font-size:.92rem;color:var(--muted)}.bars{display:grid;gap:.75rem;margin:1.1rem 0}.barrow{display:grid;grid-template-columns:6rem 1fr 4.5rem;gap:.7rem;align-items:center;font-size:.9rem}.bartrack{height:15px;background:#e5eeec;border-radius:4px;overflow:hidden}.bartrack i{display:block;height:100%;background:var(--accent);border-radius:4px}.barrow output{text-align:right;font-variant-numeric:tabular-nums}.metric-map{display:grid;gap:.5rem;padding:.15rem 0}.type-row{display:grid;grid-template-columns:9rem minmax(0,1fr) minmax(0,1fr);gap:.75rem;padding:.65rem 0;border-bottom:1px dashed var(--line);align-items:start}.type-row:last-child{border-bottom:0}.type-row .type-label{font-weight:730;display:flex;gap:.55rem;align-items:flex-start}.type-label:before{content:"";width:12px;height:12px;margin-top:.48rem;flex:none;background:#65a89b;border-radius:3px}.type-row:nth-child(even) .type-label:before{background:#ad8251}.type-row p{margin:0;font-size:.9rem;line-height:1.55}.type-row small{color:var(--muted);line-height:1.55}.link-next{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center;justify-content:space-between;border:1px solid #bcd5cd;border-radius:12px;padding:1rem;margin-top:1.1rem;background:#e1eee9}
+details{border-bottom:1px solid var(--line);padding:.7rem 0}summary{font-weight:700;cursor:pointer;color:var(--accent)}footer{background:#e3eeea;padding:2rem max(1.3rem,calc((100vw - 1080px)/2));color:var(--muted);font-size:.88rem}
+@media(max-width:760px){.hero{padding:2rem 1.2rem}.grid{grid-template-columns:minmax(0,1fr)}main{padding:0 .9rem 2rem}.lab{padding:1rem}.type-row{grid-template-columns:minmax(0,1fr);gap:.25rem;padding:.7rem 0}.flow{gap:.35rem}.node{min-width:110px}.arrow{font-size:1rem}.barrow{grid-template-columns:4.65rem minmax(0,1fr) 4rem;gap:.45rem}section{margin-top:1rem}.toc{padding-left:.6rem}.controls{gap:.8rem}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="hero">
+<div class="section-num">学习实验室 02 / 指标定义</div>
+<h1>一条业务需求，如何变成 MetricFlow 指标？</h1>
+<p>从订单明细、实体关联、时间维度出发，亲手调整查询条件，观察五种指标怎样计算。这里的每个数值都是本页内置教学数据经 JavaScript 计算的，不访问数据库，也不是项目部署结果。</p>
+<nav aria-label="学习材料"><a href="README.md">学习指南入口</a><a href="01-window-lab.html">上一页 · 窗口函数</a><a href="03-cumulative-lab.html">下一页 · 累计指标</a></nav>
+</header>
+<nav class="toc" aria-label="本页目录"><a href="#model">业务建模</a><a href="#types">五种类型</a><a href="#simple">Simple</a><a href="#ratio">Ratio</a><a href="#derived">Derived</a><a href="#cumulative">Cumulative</a><a href="#conversion">Conversion</a><a href="#advanced">高级参数</a><a href="#pipeline">YAML 到 SQL</a></nav>
+<main>
+<section id="model">
+<h2>数据粒度、语义模型与实体</h2>
+<p class="intro">先回答三个问题：一行代表什么？如何连接到其他模型？以哪个业务时间统计？</p>
+<div class="flow" aria-label="语义建模路径"><div class="node"><b>dbt Model</b><span>定义物理数据关系<br>order_detail</span></div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>Semantic Model</b><span>粒度、实体、维度、聚合时间</span></div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>Metric</b><span>指标名、聚合、业务口径</span></div><span class="arrow" aria-hidden="true">→</span><div class="node output"><b>Query</b><span>指标 + 分组维度 + 筛选</span></div></div>
+<div class="grid">
+<div>
+<h3>实体决定 JOIN 路径</h3>
+<div class="scroll-table"><table class="wrap-table"><thead><tr><th>类型</th><th>业务含义</th></tr></thead><tbody>
+<tr><td><code>primary</code></td><td>唯一标识模型的一行，如订单明细 ID；应通过唯一、非空测试。</td></tr>
+<tr><td><code>foreign</code></td><td>可重复的业务关联键，如明细中的 user_id。</td></tr>
+<tr><td><code>unique</code></td><td>另一个可唯一辨识实体的键，可能存在空值；实际唯一性需验证。</td></tr>
+<tr><td><code>natural</code></td><td>自然业务键，常用于 SCD II；同一键可有多个历史版本，须结合有效期且区间不重叠。</td></tr>
+</tbody></table></div>
+</div><div>
+<h3>维度决定如何分组、过滤</h3>
+<div class="scroll-table"><table class="wrap-table"><thead><tr><th>物理列 / 引用</th><th>语义</th></tr></thead><tbody><tr><td>ordered_at → ordered_on</td><td>时间维度，声明 day 粒度</td></tr><tr><td>channel → sales_channel</td><td>分类维度</td></tr><tr><td>user__region</td><td>通过 user 实体关联到地区</td></tr><tr><td>metric_time__month</td><td>以指标的 agg_time_dimension 对应时间按月统计</td></tr></tbody></table></div>
+<p class="small">同一订单可能存在下单、支付、完成等时间。默认聚合时间可在模型层配置，也可逐指标覆盖；它并不等于查询粒度。</p>
+</div></div>
+<pre><code>models:
+  - name: order_detail
+    semantic_model:
+      enabled: true
+    agg_time_dimension: ordered_on
+    columns:
+      - name: order_line_id
+        entity: { name: order_line, type: primary }
+      - name: user_id
+        entity: { name: user, type: foreign }
+      - name: ordered_at
+        granularity: day
+        dimension: { name: ordered_on, type: time }
+      - name: status
+        dimension: { name: order_status, type: categorical }
+    metrics:
+      - name: gross_revenue
+        type: simple
+        expr: line_amount
+        agg: sum</code></pre>
+<div class="callout"><p><b>真实粒度是关键：</b>一行订单商品金额是 70，不代表整单金额也是 70。某单有两条各 70，另一单一条 120。直接对明细金额排名选到 120；先按订单汇总为 140 与 120 再排名，结果就不同。实体元数据不会自动修复重复事实行或错误基数。</p></div>
+</section>
+
+<section id="types">
+<h2>五种 MetricType</h2>
+<div class="metric-map">
+<div class="type-row"><div class="type-label">simple</div><p>原始行 → 聚合<br><b>销售额 SUM(line_amount)</b></p><small>输入是物理列或表达式。</small></div>
+<div class="type-row"><div class="type-label">ratio</div><p>输入指标先聚合 → 相除<br><b>销售额 / 订单数</b></p><small>结构化分子、分母；统一安全除法。</small></div>
+<div class="type-row"><div class="type-label">derived</div><p>输入指标先聚合 → 自定义表达式<br><b>收入 - 成本；上周增长率</b></p><small>允许别名、过滤和时间偏移。</small></div>
+<div class="type-row"><div class="type-label">cumulative</div><p>为每个统计日期选历史范围 → 聚合<br><b>最近 7 天 / 月至今销售额</b></p><small>计算窗口独立于输出粒度，可二次聚合。</small></div>
+<div class="type-row"><div class="type-label">conversion</div><p>匹配同实体的前后事件 → 归因 → 聚合<br><b>访问后 7 天内购买</b></p><small>不等同于两张表简单相除。</small></div>
+</div>
+</section>
+
+<section id="simple">
+<h2>Simple：先确定输入行，再做聚合</h2>
+<p class="intro">样例每行是一笔订单商品明细。切换 group by 或标签，观察普通总额与指标私有 filter 的分工。</p>
+<div class="lab">
+<div class="controls">
+<label class="control">分组方式<select id="simpleGroup"><option value="all">全局（一行）</option><option value="store">门店</option><option value="day">下单日期</option></select></label>
+<label class="check"><input type="checkbox" id="queryFilter">查询级：只查 paid</label>
+<label class="check"><input type="checkbox" id="metricFilter" checked>指标级：paid_revenue 只累加 paid</label>
+</div>
+<div class="grid">
+<div><h3>参与查询的明细</h3><div class="scroll-table"><table><thead><tr><th>明细</th><th>门店</th><th>日期</th><th>状态</th><th>金额</th></tr></thead><tbody id="simpleRaw"></tbody></table></div><p class="small">删除浅灰输入行是 WHERE 的作用；浅绿为 paid 行。指标级 filter 不会删除其他指标需要的输入。</p></div>
+<div><h3>聚合结果</h3><div class="scroll-table"><table><thead><tr><th>组</th><th>总额</th><th>定制金额</th><th>明细数</th></tr></thead><tbody id="simpleResult"></tbody></table></div>
+<div id="simpleBars" class="bars" aria-label="各组总额条形图"></div><div id="simpleNote" class="result" aria-live="polite"></div></div>
+</div>
+<pre id="simpleSql" aria-label="等价 SQL 示意"></pre>
+<p class="small">示意 SQL 使用条件 SUM 来呈现指标局部过滤；实际 MetricFlow 可以用独立子查询等方式构造同一业务语义。为方便比较，本例无匹配组返回 NULL，不强制补零。关闭指标过滤后该指标仅作普通聚合演示。</p>
+</div>
+<h3>参数速查</h3>
+<p><code>expr</code> 先计算行级值，<code>agg</code> 再聚合。典型聚合包括 sum、count、count_distinct、average、max、min、median、percentile、sum_boolean。name 与 type 描述逻辑类型；label、description、config 用于展示或治理；<code>percentile</code> 与 <code>percentile_type</code> 在百分位指标中需按版本约定填写。</p>
+<pre><code>metrics:
+  - name: paid_revenue
+    type: simple
+    expr: line_amount
+    agg: sum
+    filter: |
+      {{ Dimension('order_line__order_status') }} = 'paid'</code></pre>
+<p class="small">过滤的三个层次：指标定义 filter 固定该指标口径；引用输入指标的 filter 只限定该引用；查询请求的 where_constraints 影响本次查询的相关指标。并非把所有过滤合并成一个任意 WHERE，需保留业务作用域。</p>
+</section>
+
+<section id="ratio">
+<h2>Ratio：为什么不统一写成 derived？</h2>
+<p>可以用 derived 表达同一数学关系，但 ratio 保存分子、分母的结构语义，并由 MetricFlow 统一渲染类型转换和除零保护。调节分子与分母，比较不同表达式。</p>
+<div class="lab">
+<div class="controls">
+<label class="control">分子 order_lines<select id="numerator"><option>5</option><option value="6">6</option><option value="100">100</option></select></label>
+<label class="control">分母 user_signups<select id="denominator"><option>2</option><option value="3">3</option><option value="0">0</option></select></label>
+</div>
+<div class="scroll-table"><table><thead><tr><th>表达形式</th><th>结果（教学计算）</th></tr></thead><tbody><tr><td><code>n / d</code>（整数除法示例）</td><td id="ratioInt"></td></tr><tr><td>ratio 自动类型转换 + NULLIF</td><td id="ratioSafe"></td></tr><tr><td><code>n * 1.0 / NULLIF(d, 0)</code></td><td id="ratioDerived"></td></tr></tbody></table></div>
+<p class="small">整数除法示例参照 PostgreSQL 整数输入行为；不同方言的除法规则可能不同。若某一个分组的分母为 0 或 NULL，ratio 不应该直接给出 0% 作为有效比值，除非业务另行定义。</p>
+<div class="grid"><div><h3>Ratio YAML</h3><pre><code>metrics:
+  - name: orders_per_signup
+    type: ratio
+    numerator: order_lines
+    denominator: user_signups</code></pre></div><div><h3>Derived 的等价教学写法</h3><pre><code>metrics:
+  - name: orders_per_signup
+    type: derived
+    expr: order_lines * 1.0
+      / NULLIF(user_signups, 0)
+    input_metrics:
+      - name: order_lines
+      - name: user_signups</code></pre></div></div>
+<div class="flow"><div class="node"><b>order_lines</b><span>先按请求维度聚合</span></div><span class="arrow" aria-hidden="true">+</span><div class="node"><b>user_signups</b><span>同一查询粒度</span></div><span class="arrow" aria-hidden="true">→</span><div class="node output"><b>orders_per_signup</b><span>安全相除</span></div></div>
+</div>
+</section>
+
+<section id="derived">
+<h2>Derived：指标表达式与时间偏移</h2>
+<p>表达式中引用的是聚合后的输入指标，不是逐条源记录。输入指标允许 alias、独立 filter、offset_window 或 offset_to_grain。下方选择周期并对照上期基准，观察增长额与增长率；缺失基准留空。</p>
+<div class="lab">
+<div class="controls"><label class="control">查询周<select id="week"><option value="0">第 1 周</option><option selected value="1">第 2 周</option><option value="2">第 3 周</option></select></label><label class="control">时间对齐<select id="offset"><option value="1">offset_window: 1 week（上一周）</option><option value="2">offset_window: 2 weeks（前两周）</option></select></label></div>
+<div id="derivedBars" class="bars"></div><div class="result" id="derivedResult" aria-live="polite"></div>
+<pre id="derivedYaml"></pre>
+<p class="small">offset_window 以时间间隔偏移：显式匹配时间，而不保证等同于 LAG 的前一行；缺周时尤其如此。offset_to_grain 则根据指定时间粒度做对齐偏移，常用于对齐目标周期边界。两者不可在同一个输入指标上同时设置。实际日期边界、可用查询维度与方言由引擎解析、验证。</p>
+</div>
+</section>
+
+<section id="cumulative">
+<h2>Cumulative：不是单纯 GROUP BY 时间</h2>
+<div class="flow"><div class="node"><b>历史事实</b><span>按天收入</span></div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>window / grain_to_date</b><span>每个统计日挑选事实范围</span></div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>每日累计值</b><span>100 / 300 / 600 ...</span></div><span class="arrow" aria-hidden="true">→</span><div class="node output"><b>period_agg</b><span>将已算好的日值转成周或月值</span></div></div>
+<p>Simple 按月聚合的是月内原始收入；Cumulative 指定计算范围，按月查询只是输出粒度。没有 window 与 grain_to_date 即全历史累计；两个参数互斥，period_agg 支持 first、last、average 等对应二次聚合选择。当前学习会话中的 Case 11 是累计收入按周查，预期 SQL 使用 <code>LAST_VALUE() OVER(...)</code>，不是用该窗口去累计原始明细。</p>
+<pre><code>LAST_VALUE(revenue_all_time) OVER (
+    PARTITION BY metric_time__week
+    ORDER BY metric_time__day
+    ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+)</code></pre>
+<div class="link-next"><span>两层时间范围如何配合？时间脊如何造成关联膨胀？</span><a href="03-cumulative-lab.html">打开累计指标专项实验 →</a></div>
+</section>
+
+<section id="conversion">
+<h2>Conversion：为什么不是购买次数 / 访问次数？</h2>
+<p>必须先按实体匹配起始事件与转化事件，约束时间先后、允许间隔及可选的相同属性，再为转化事件确定归因的前置事件。下面五次访问和三次购买是教学数据。</p>
+<div class="lab">
+<div class="grid">
+<div><h3>起始事件 visits</h3><div class="scroll-table"><table><thead><tr><th>ID</th><th>用户</th><th>日期</th><th>商品</th></tr></thead><tbody><tr><td>V1</td><td>A</td><td>1 日</td><td>X</td></tr><tr><td>V2</td><td>A</td><td>3 日</td><td>Y</td></tr><tr><td>V3</td><td>B</td><td>1 日</td><td>X</td></tr><tr><td>V4</td><td>C</td><td>1 日</td><td>X</td></tr><tr><td>V5</td><td>D</td><td>1 日</td><td>X</td></tr></tbody></table></div></div>
+<div><h3>转化事件 buys</h3><div class="scroll-table"><table><thead><tr><th>ID</th><th>用户</th><th>日期</th><th>商品</th></tr></thead><tbody><tr><td>B1</td><td>A</td><td>4 日</td><td>X</td></tr><tr><td>B2</td><td>B</td><td>5 日</td><td>X</td></tr><tr><td>B3</td><td>C</td><td>15 日</td><td>X</td></tr></tbody></table></div></div>
+</div>
+<div class="controls"><label class="control">允许转化间隔<select id="conversionWindow"><option value="2">2 days</option><option selected value="7">7 days</option><option value="14">14 days（边界不含）</option><option value="15">15 days</option></select></label><label class="check"><input type="checkbox" id="sameProduct">constant_properties：商品必须相同</label></div>
+<div class="scroll-table"><table><thead><tr><th>购买事件</th><th>候选访问（先过滤）</th><th>归因访问（最近）</th><th>间隔</th></tr></thead><tbody id="conversionRows"></tbody></table></div>
+<div class="result" id="conversionResult" aria-live="polite"></div>
+<div id="conversionBars" class="bars"></div>
+<div class="grid"><div><h3>指标定义示意</h3><pre id="conversionYaml"></pre></div><div><h3>匹配与归因示意</h3><pre><code>-- 示例伪 SQL，候选匹配后
+FIRST_VALUE(visit_id) OVER (
+  PARTITION BY buy_id
+  ORDER BY visit_day DESC, visit_id
+  ROWS BETWEEN UNBOUNDED PRECEDING
+           AND UNBOUNDED FOLLOWING
+)</code></pre></div></div>
+<p class="small">本简化例每个购买事件最多归因一次、每个用户最多一次购买；分母为访问事件数，不是去重用户数（这里 4 位用户，5 次访问）。时间用整数日，采用包含转化当天、严格排除下界的时间范围示意：<code>visit_day &lt;= buy_day AND visit_day &gt; buy_day - window</code>。例如 14 days 时，15 日购买与 1 日访问正好相隔 14 天，落在开区间下界，不计入。实际 engine 的时间类型、并列归因、统计表达式与机会计数要根据输入指标及生成 SQL 验证，不宜把事件转化率泛化为用户转化率。</p>
+</div>
+</section>
+
+<section id="advanced">
+<h2>高级参数：补齐、非可加与治理</h2>
+<div class="grid">
+<div class="lab"><h3>时间脊 vs 补零</h3><p class="small">样例第 2 日没有销售记录。先增加时间脊，再决定 NULL 是否代表零。</p><div class="controls"><label class="check"><input id="spine" type="checkbox" checked>join_to_timespine</label><label class="check"><input id="fill" type="checkbox">fill_nulls_with: 0</label></div><div class="scroll-table"><table><thead><tr><th>日期</th><th>结果</th></tr></thead><tbody id="timeRows"></tbody></table></div><div class="result" id="timeNote" aria-live="polite"></div><pre id="timeYaml"></pre>
+<p class="small">这是单指标、无额外分组的教学情景。真实查询还须验证维度域、请求范围、物理时间脊覆盖以及缺失含义。</p></div>
+<div class="lab"><h3>非可加维度（non_additive_dimension）</h3><p class="small">库存余额不能跨日期直接求和。选择期内截止日，对每个商品先定位最大快照日期，再对余额聚合。</p><label class="control">截止日期<select id="stockDay"><option value="1">1 日</option><option value="2">2 日</option><option selected value="3">3 日</option></select></label><div class="scroll-table"><table><thead><tr><th>商品</th><th>日期</th><th>库存</th></tr></thead><tbody id="stockRows"></tbody></table></div><div class="result" id="stockResult" aria-live="polite"></div><pre><code>non_additive_dimension:
+  name: snapshot_date
+  window_agg: max
+  group_by:
+    - product</code></pre><p class="small">注意：每个商品可能具有不同的末次观测日期。本例是期内末次观测，不一定是共同截止日的真实库存快照；需要跨期结转时应另行设计口径。</p></div>
+</div>
+<h3>治理元数据</h3>
+<pre><code>label: 销售总额
+description: 所有订单明细金额之和
+config:
+  enabled: true
+  tags: [sales, finance]
+  meta:
+    owner: sales_team
+    unit: CNY</code></pre>
+<p>元数据便于平台分类、展示、血缘和负责人管理，但不是实际权限或数据质量规则。是否按标记发布应看平台实现。</p>
+</section>
+
+<section id="pipeline">
+<h2>三种定义格式与源码阅读路径</h2>
+<p>dbt 用户配置和 MetricFlow 内部对象不能混着写。会话里的项目自定义测试直接构造 Semantic Manifest；正常 dbt 项目先解析 YAML 再交给 MetricFlow。选择下面的示例格式。</p>
+<div class="lab">
+<div class="btns" role="group" aria-label="YAML 格式"><button type="button" data-schema="new" aria-pressed="true">新版 dbt YAML</button><button type="button" data-schema="old" aria-pressed="false">旧版 measures</button><button type="button" data-schema="internal" aria-pressed="false">MetricFlow 测试输入</button></div>
+<pre id="schemaCode"></pre><p id="schemaHint" class="small" aria-live="polite"></p>
+</div>
+<div class="flow"><div class="node"><b>用户 YAML</b><span>UnparsedMetricV2</span></div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>dbt Core Parser</b><span>MetricParser、_get_metric_type_params</span></div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>Manifest</b><span>PydanticMetricTypeParams、PydanticMetric</span></div><span class="arrow" aria-hidden="true">→</span><div class="node"><b>MetricFlow</b><span>依赖展开与 Dataflow Plan</span></div><span class="arrow" aria-hidden="true">→</span><div class="node output"><b>SQL</b><span>SQL Plan、渲染、执行</span></div></div>
+<h3>指标求值图（DFS）</h3>
+<div class="grid">
+<div class="lab"><b>基础查询节点</b><p><code>SIMPLE</code>、<code>CUMULATIVE</code>、<code>CONVERSION</code></p><p class="small">构造各自查询节点；累计与转化虽然引用指标，其特殊计算在自己的数据流构建中处理。</p></div>
+<div class="lab"><b>继续展开依赖</b><p><code>RATIO</code>、<code>DERIVED</code></p><div class="flow"><div class="node"><b>gross_revenue</b><span>simple</span></div><span class="arrow" aria-hidden="true">+</span><div class="node"><b>cost</b><span>simple</span></div><span class="arrow" aria-hidden="true">→</span><div class="node output"><b>profit</b><span>derived</span></div></div><p class="small">源指标聚合并按最终维度对齐后，再表达式运算。</p></div>
+</div>
+<p>在学习所对应的源码中，建议依次查看 unparsed metric 定义、MetricParser、PydanticMetric 参数、<code>dfs_me_planner.py</code>、<code>dataflow_plan_builder.py</code>、<code>dataflow_to_subquery.py</code>、<code>expr_renderer.py</code>。源代码固定版本和真实执行计划是判断实现的依据；本页不执行 MetricFlow，也不承诺当前测试用例或部署的具体提交。</p>
+<h3>自检题</h3>
+<details><summary>为什么每日去重用户数不能先相加再算历史去重？</summary><p>每天两个用户，若用户重叠，两个计数不足以还原交集。先保留用户身份，或针对全历史累计用首次出现等特定算法；滑动窗口更需要正确的去重状态。详见下一页累计实验。</p></details>
+<details><summary>如果销售额按月统计，是否一定需要 Cumulative？</summary><p>普通月销售额用 simple + 按月分组即可。只有“每天/周/月末各自以动态过去范围为依据”等不同计算语义需要累计指标。</p></details>
+<details><summary>Ratio 是否比 derived 计算能力更强？</summary><p>不一定。Ratio 是结构化除法，提供标准行为；Derived 是开放表达式，正确使用 NULLIF、类型转换后可以表达同一公式。选择依据是口径、可维护性和跨方言渲染。</p></details>
+</section>
+</main>
+<footer><b>资料与验证范围</b><p>本页源自学习对话，并参考 dbt 官方 <a href="https://docs.getdbt.com/docs/build/metrics-overview">指标定义</a>、<a href="https://docs.getdbt.com/docs/build/latest-metrics-spec">新版 YAML 规范</a>、<a href="https://docs.getdbt.com/docs/build/derived">派生指标</a> 与 <a href="https://docs.getdbt.com/docs/build/conversion">转化指标</a>，使用合成样例演算。离线打开无需网络；官方链接供进一步阅读。新版 YAML 仅作教学示意，实际项目以锁定版本解析验证结果为准。</p><p><a href="README.md">返回学习指南</a> · <a href="03-cumulative-lab.html">累计指标下一课</a></p></footer>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const fmt = n => n === null ? 'NULL' : Number(n.toFixed(4)).toLocaleString('zh-CN');
+const pct = n => n === null ? 'NULL' : (n * 100).toFixed(1) + '%';
+const sum = xs => xs.reduce((a,b) => a+b,0);
+function htmlRows(id,rows) {
+  $(id).innerHTML = rows.map(({cells,cls=''})=>'<tr class="'+cls+'">'+cells.map(c=>'<td>'+String(c)+'</td>').join('')+'</tr>').join('');
+}
+function bars(id,entries,max=null) {
+  const limit = max === null ? Math.max(1,...entries.map(e=>e[1]??0)) : Math.max(1,max);
+  $(id).innerHTML=entries.map(([label,val,display])=>'<div class="barrow"><span>'+label+'</span><span class="bartrack" aria-hidden="true"><i style="width:'+((val??0)*100/limit)+'%"></i></span><output>'+(display??fmt(val))+'</output></div>').join('');
+}
+const orders=[
+  {id:1,store:'A',day:'01-01',status:'paid',amount:70},
+  {id:2,store:'A',day:'01-01',status:'paid',amount:70},
+  {id:3,store:'A',day:'01-02',status:'pending',amount:120},
+  {id:4,store:'B',day:'01-01',status:'paid',amount:50},
+  {id:5,store:'B',day:'01-03',status:'pending',amount:90}
+];
+function simple() {
+  const key=$('simpleGroup').value, onlyPaid=$('queryFilter').checked, metricOnly=$('metricFilter').checked;
+  const data=orders.filter(x=>!onlyPaid||x.status==='paid');
+  const groups=new Map();
+  data.forEach(x=>{const g=key==='all'?'全部':x[key];if(!groups.has(g))groups.set(g,[]);groups.get(g).push(x)});
+  htmlRows('simpleRaw',orders.map(x=>({cells:[x.id,x.store,x.day,x.status,x.amount],cls:onlyPaid&&x.status!=='paid'?'muted-row':x.status==='paid'?'ok':''})));
+  const stats=Array.from(groups.entries()).sort(([a],[b])=>a.localeCompare(b)).map(([g,rows])=>{
+    const eligible=rows.filter(x=>!metricOnly||x.status==='paid');
+    return [g,sum(rows.map(x=>x.amount)),eligible.length?sum(eligible.map(x=>x.amount)):null,rows.length];
+  });
+  htmlRows('simpleResult',stats.map(row=>({cells:row.map((x,i)=>i===0?x:fmt(x))})));
+  bars('simpleBars',stats.map(row=>[row[0]+' 总额',row[1]]));
+  $('simpleNote').textContent='输入 '+data.length+' 行 → '+stats.length+' 个分组；全量输入总额 '+sum(data.map(x=>x.amount))+'。';
+  const group=key==='all'?'':(key==='day'?'order_date':key);
+  $('simpleSql').textContent='SELECT '+(group?group+',\n       ':'')+'SUM(line_amount) AS gross_revenue,\n       SUM('+(metricOnly?"CASE WHEN status = 'paid' THEN line_amount END":'line_amount')+') AS custom_revenue,\n       COUNT(*) AS order_lines\nFROM order_detail'+(onlyPaid?"\nWHERE status = 'paid'":'')+(group?'\nGROUP BY '+group:'')+';';
+}
+function ratio() {
+  const n=Number($('numerator').value),d=Number($('denominator').value),safe=d===0?null:n/d;
+  $('ratioInt').textContent=d===0?'除零错误':fmt(Math.trunc(n/d));
+  $('ratioSafe').textContent=fmt(safe);
+  $('ratioDerived').textContent=fmt(safe);
+}
+function derived() {
+  const week=Number($('week').value), offset=Number($('offset').value), values=[1000,1500,1200], prev=week-offset<0?null:values[week-offset], now=values[week];
+  const diff=prev===null?null:now-prev, growth=prev===null||prev===0?null:diff/prev;
+  bars('derivedBars',[['当前周',now],['基准周',prev]],Math.max(...values));
+  $('derivedResult').innerHTML='<div class="subline"><span>增长额</span><strong>'+fmt(diff)+'</strong><span>增长率</span><strong>'+pct(growth)+'</strong></div>'+(prev===null?'<p>基准周不存在，不能凭空推算增长。</p>':'<p>'+fmt(now)+' − '+fmt(prev)+' = '+fmt(diff)+'</p>');
+  $('derivedYaml').textContent='metrics:\n  - name: revenue_change_rate\n    type: derived\n    expr: (gross_revenue - prior_revenue) * 1.0\n      / NULLIF(prior_revenue, 0)\n    input_metrics:\n      - name: gross_revenue\n      - name: gross_revenue\n        alias: prior_revenue\n        offset_window: '+offset+(offset===1?' week':' weeks');
+}
+const visits=[['V1','A',1,'X'],['V2','A',3,'Y'],['V3','B',1,'X'],['V4','C',1,'X'],['V5','D',1,'X']];
+const buys=[['B1','A',4,'X'],['B2','B',5,'X'],['B3','C',15,'X']];
+function conversion(){
+  const days=Number($('conversionWindow').value),same=$('sameProduct').checked;
+  let count=0;
+  const rows=buys.map(b=>{
+    const candidates=visits.filter(v=>v[1]===b[1]&&b[2]-v[2]>=0&&b[2]-v[2]<days&&(!same||v[3]===b[3])).sort((a,c)=>c[2]-a[2]||a[0].localeCompare(c[0]));
+    const winner=candidates[0];if(winner)count++;
+    return {cells:[b[0]+' · '+b[1],candidates.map(v=>v[0]).join('、')||'无',winner?winner[0]:'未转化',winner?(b[2]-winner[2])+' 天':'—'],cls:winner?'ok':'bad'};
+  });
+  htmlRows('conversionRows',rows);
+  const rate=count/visits.length,raw=buys.length/visits.length;
+  $('conversionResult').innerHTML='<div class="subline"><span>有效转化率</span><strong class="stat">'+pct(rate)+'</strong><span>有效购买 '+count+' / 访问 '+visits.length+'</span></div><p>直接购买 / 访问：'+pct(raw)+'（没有检查窗口与归因）</p>';
+  bars('conversionBars',[['有效转化',rate,pct(rate)],['直接相除',raw,pct(raw)]],1);
+  $('conversionYaml').textContent='metrics:\n  - name: visit_to_purchase_rate\n    type: conversion\n    base_metric: visits\n    conversion_metric: purchases\n    entity: user\n    window: '+days+' days\n    calculation: conversion_rate'+(same?'\n    constant_properties:\n      - base_property: product\n        conversion_property: product':'');
+}
+function timeSpine(){
+  const spine=$('spine').checked,fill=$('fill').checked,dates=spine?[1,2,3]:[1,3],data={1:100,3:200};
+  const rows=dates.map(d=>({cells:['01-0'+d,fmt(data[d]??(fill?0:null))],cls:d===2?'ok':''}));
+  htmlRows('timeRows',rows);
+  $('timeNote').textContent=spine?(fill?'3 行：第 2 日存在，并被填为 0。':'3 行：第 2 日已补齐，值仍是 NULL。'):'2 行：第 2 日根本没有行；fill_nulls_with 无法生成新日期。';
+  $('timeYaml').textContent='type: simple\nexpr: line_amount\nagg: sum\njoin_to_timespine: '+spine+(fill?'\nfill_nulls_with: 0':'');
+}
+const inventory=[['A',1,100],['A',2,120],['A',3,150],['B',1,40],['B',2,55]];
+function stock(){
+  const day=Number($('stockDay').value),eligible=inventory.filter(x=>x[1]<=day),last=new Map();
+  eligible.forEach(x=>{if(!last.has(x[0])||last.get(x[0])[1]<x[1])last.set(x[0],x)});
+  const selected=[...last.values()];
+  htmlRows('stockRows',inventory.map(x=>({cells:[x[0],x[1],x[2]],cls:selected.includes(x)?'ok':x[1]>day?'muted-row':''})));
+  const wrong=sum(eligible.map(x=>x[2])),correct=sum(selected.map(x=>x[2]));
+  $('stockResult').innerHTML='<div class="subline"><span>正确：末次观测合计</span><strong class="stat">'+fmt(correct)+'</strong></div><p>'+selected.map(x=>x[0]+' (第 '+x[1]+' 日)='+x[2]).join(' + ')+'；直接累加所有日期 = '+fmt(wrong)+'（错误粒度）。</p>';
+}
+const schemes={
+new:['models:\n  - name: order_detail\n    semantic_model:\n      enabled: true\n    metrics:\n      - name: gross_revenue\n        type: simple\n        expr: line_amount\n        agg: sum\n\nmetrics:\n  - name: revenue_all_time\n    type: cumulative\n    input_metric: gross_revenue\n    period_agg: last','新版内联语义声明，简单指标定义在数据所在模型；也可以在独立的顶级 metrics 定义高级指标。跨模型指标应声明在顶级。'],
+old:['semantic_models:\n  - name: order_detail\n    model: ref(\'order_detail\')\n    measures:\n      - name: gross_revenue\n        expr: line_amount\n        agg: sum\n\nmetrics:\n  - name: gross_revenue\n    type: simple\n    type_params:\n      measure: gross_revenue','旧版使用顶级 semantic_models、独立 measures 与 type_params；正式配置还需完整实体、维度及时间定义。'],
+internal:['metric:\n  name: gross_revenue\n  type: simple\n  type_params:\n    expr: line_amount\n    metric_aggregation_params:\n      semantic_model: order_detail\n      agg: sum\n\n# 累计指标的内部格式（另一个测试文件）\nmetric:\n  name: revenue_all_time\n  type: cumulative\n  type_params:\n    cumulative_type_params:\n      metric:\n        name: gross_revenue\n      period_agg: last','学习对话提到的 MetricFlow 自定义 case 直接装载 Semantic Manifest 所需对象，不应把这个测试输入当 dbt 用户 YAML。两个 metric 片段应在不同测试文件内。']
+};
+function showSchema(key){
+  const [code,hint]=schemes[key];
+  $('schemaCode').textContent=code;$('schemaHint').textContent=hint;
+  document.querySelectorAll('[data-schema]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.schema===key)));
+}
+['simpleGroup','queryFilter','metricFilter'].forEach(id=>$(id).addEventListener('change',simple));
+['numerator','denominator'].forEach(id=>$(id).addEventListener('change',ratio));
+['week','offset'].forEach(id=>$(id).addEventListener('change',derived));
+['conversionWindow','sameProduct'].forEach(id=>$(id).addEventListener('change',conversion));
+['spine','fill'].forEach(id=>$(id).addEventListener('change',timeSpine));
+$('stockDay').addEventListener('change',stock);
+document.querySelectorAll('[data-schema]').forEach(b=>b.addEventListener('click',()=>showSchema(b.dataset.schema)));
+simple();ratio();derived();conversion();timeSpine();stock();showSchema('new');
+</script>
+</body>
+</html>

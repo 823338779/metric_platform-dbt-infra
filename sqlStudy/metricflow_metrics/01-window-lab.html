@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 · SQL 窗口函数实验室</title>
+<style>
+  :root {
+    color-scheme: light; --bg:#f6f4ee; --paper:#fffdf8; --ink:#19342f; --muted:#5b6d63;
+    --line:#d8ded4; --green:#176a57; --green-light:#d8ece2; --orange:#8e451d; --orange-light:#fae4d3;
+    --radius:12px; font:16px/1.6 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  }
+  * {box-sizing:border-box}
+  body {margin:0;background:var(--bg);color:var(--ink)}
+  main {max-width:1120px;margin:auto;padding:0 24px 56px}
+  header {padding:42px 0 24px;border-bottom:1px solid var(--line);margin-bottom:24px}
+  h1,h2,h3,p {margin:0}
+  h1 {font-size:clamp(30px,4.2vw,48px);line-height:1.18;letter-spacing:-.03em;margin:10px 0 16px}
+  h2 {font-size:25px;line-height:1.3;margin-bottom:12px}
+  h3 {font-size:17px;margin:14px 0 7px}
+  p {margin:8px 0}
+  .eyebrow {font-size:12px;letter-spacing:.16em;font-weight:800;color:var(--green)}
+  .subtitle,.small {color:var(--muted)}
+  .small {font-size:13px}
+  details {margin-top:12px} summary {cursor:pointer;color:var(--green);font-weight:650;font-size:14px}
+  nav {display:flex;gap:10px;flex-wrap:wrap;margin:22px 0 0}
+  a {color:var(--green);text-underline-offset:3px}
+  nav a {text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px}
+  nav a:hover {border-color:var(--green);background:var(--green-light)}
+  section {background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:clamp(18px,3vw,32px);margin-top:18px;scroll-margin-top:18px}
+  .label {display:inline-block;color:var(--green);font-size:13px;font-weight:800;letter-spacing:.06em}
+  .split {display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+  .cards {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:16px 0}
+  .card {background:white;border:1px solid var(--line);border-radius:9px;padding:10px 8px;text-align:center;cursor:pointer;min-width:0}
+  .card b {display:block;font-size:21px;line-height:1.3}
+  .card span {display:block;font-size:12px;color:var(--muted)}
+  .card.in-frame {background:var(--green-light);border-color:var(--green)}
+  .card.current {outline:3px solid var(--orange);outline-offset:2px}
+  .card.outside {opacity:.55}
+  .control-line {display:flex;align-items:end;gap:14px;flex-wrap:wrap;margin:16px 0}
+  label.control {display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:650}
+  button,select,input {font:inherit}
+  select,button.action {border:1px solid var(--line);border-radius:7px;background:white;color:var(--ink);padding:8px 10px}
+  button.action {cursor:pointer}
+  input[type=checkbox] {accent-color:var(--green);width:17px;height:17px;vertical-align:middle}
+  :focus-visible {outline:3px solid var(--orange);outline-offset:3px}
+  .legend {display:flex;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:13px}
+  .swatch {display:inline-block;height:12px;width:12px;border-radius:3px;vertical-align:middle;margin-right:5px;border:1px solid var(--line)}
+  .hit {background:var(--green-light);border-color:var(--green)}
+  .now {border:2px solid var(--orange)}
+  .result {padding:12px 16px;background:var(--green-light);border-left:4px solid var(--green);border-radius:7px;margin:12px 0}
+  .result strong {font-size:22px}
+  .error {background:var(--orange-light);border-color:var(--orange);color:#6a3216}
+  pre {margin:10px 0;padding:15px;border-radius:8px;color:#eaf5ef;background:#19342f;line-height:1.5;font-size:13px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+  code {font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  table {border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+  th,td {padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+  th:first-child,td:first-child {text-align:left}
+  th {font-size:12px;color:var(--muted);font-weight:700;background:#f1f3ed}
+  .tablebox {overflow-x:auto;margin:12px 0}
+  tr.current-row {background:var(--orange-light)}
+  tr.frame-row {background:var(--green-light)}
+  .note {font-size:14px;padding:10px 14px;background:#f1f3ed;border-radius:7px;margin:12px 0}
+  .pipeline {display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0}
+  .step {padding:12px;border:1px solid var(--line);border-radius:8px;background:#f6f8f2;min-width:0}
+  .step span {display:block;font-size:13px;color:var(--green);font-weight:700}
+  .step code {font-size:12px;overflow-wrap:anywhere}
+  footer {font-size:13px;color:var(--muted);margin-top:24px}
+  @media(max-width:720px){main{padding:0 12px 36px}.split{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.pipeline{grid-template-columns:1fr 1fr}.control-line{gap:10px}section{padding:18px}h2{font-size:22px}}
+  @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <span class="eyebrow">METRICFLOW STUDY / 01</span>
+  <h1>SQL 窗口函数实验室</h1>
+  <p class="subtitle">一张五行订单表贯穿整页。切换分区、范围和函数，观察当前行如何访问其他行；再理解这些数据为什么能在 MetricFlow 的中间 SELECT 中保留、计算并投影。</p>
+  <nav aria-label="学习章节">
+    <a href="README.md">完整学习指南</a><a href="02-metric-types.html">下一页 · 指标类型</a><a href="03-cumulative-lab.html">累计指标</a>
+    <a href="#grain">01 粒度</a><a href="#frame">02 分区与窗口边界</a><a href="#projection">03 中间列</a><a href="#filter">04 过滤</a><a href="#rank">05 排名及取值</a><a href="#nested">06 嵌套聚合</a>
+  </nav>
+</header>
+
+<section id="grain">
+  <span class="label">01 / 输入与输出粒度</span>
+  <h2>GROUP BY 合并行，OVER 给每一行附加结果</h2>
+  <p>同一张订单表，每行是一笔订单。A 门店有三笔，B 门店有两笔；两笔 A 门店订单恰好同日同金额，日期也有缺口。</p>
+  <details>
+    <summary>展开可执行的 SQLite 示例数据</summary>
+    <pre><code>CREATE TABLE orders (
+  order_id INTEGER PRIMARY KEY,
+  store TEXT NOT NULL,
+  day_no INTEGER NOT NULL,
+  amount INTEGER NOT NULL
+);
+INSERT INTO orders VALUES
+  (1, 'A', 1, 100),
+  (2, 'A', 4, 150),
+  (3, 'A', 4, 150),
+  (4, 'B', 1, 80),
+  (5, 'B', 3, 120);</code></pre>
+  </details>
+  <div class="split">
+    <div>
+      <h3>按门店聚合 · 两行</h3>
+      <pre><code>SELECT store, SUM(amount) AS total
+FROM orders
+GROUP BY store
+ORDER BY store;</code></pre>
+      <div class="tablebox"><table id="group-table"></table></div>
+    </div>
+    <div>
+      <h3>窗口聚合 · 五行</h3>
+      <pre><code>SELECT order_id, store, day_no, amount,
+       SUM(amount) OVER (PARTITION BY store) AS total
+FROM orders
+ORDER BY order_id;</code></pre>
+      <div class="tablebox"><table id="original-table"></table></div>
+    </div>
+  </div>
+  <div class="note">输入粒度可能是 JOIN、WHERE、GROUP BY 后的结果集，而不是原始物理表。OVER 自身不合并行；不要把结果列里重复显示的门店总额再次求和。</div>
+</section>
+
+<section id="frame">
+  <span class="label">02 / 逐行观察</span>
+  <h2>分区是边界，排序是顺序，Frame 是计算范围</h2>
+  <p>请选择计算方式，点击任一订单卡片，观察当前行所在的分区及实际参与计算的行。日期用日序号表示，便于比较 ROWS 与数值 RANGE。</p>
+  <div class="control-line">
+    <label class="control">窗口写法
+      <select id="frame-mode">
+        <option value="whole">整组求和（没有窗口排序）</option>
+        <option value="running">逐行累计（ROWS）</option>
+        <option value="rows">最近两行（ROWS）</option>
+        <option value="range">最近三个日序号（RANGE）</option>
+        <option value="default">默认 RANGE（同日期一起）</option>
+        <option value="first">FIRST_VALUE（全帧）</option>
+        <option value="lastDefault">LAST_VALUE（默认帧）</option>
+        <option value="lastFull">LAST_VALUE（全帧）</option>
+      </select>
+    </label>
+    <label><input id="partition" type="checkbox" checked> 按门店分区</label>
+  </div>
+  <div id="cards" class="cards" aria-label="选择当前订单"></div>
+  <div class="legend"><span><i class="swatch hit"></i>窗口包含的行</span><span><i class="swatch now"></i>当前行</span><span>淡化 = 其他分区</span></div>
+  <div id="frame-result" class="result" aria-live="polite"></div>
+  <pre><code id="frame-sql"></code></pre>
+  <div class="tablebox"><table id="frame-table"></table></div>
+  <div class="note">比较订单 2：在 A 分区按 day_no、order_id 排序。逐行累计为 250；默认 RANGE 按 day_no 排序，会同时包含同日订单 2 和 3，结果为 400。日序号范围 [2,4] 与最近物理两行也不同。</div>
+  <p class="small">有界 RANGE 使用排序值的偏移，因此需要一个可作偏移计算的排序表达式（本例为整数 day_no）；整分区 RANGE 不需要偏移基准，是否允许省略 ORDER BY 取决于具体方言。实际日期间隔语法、RANGE 支持范围请核对目标数据库。外层 ORDER BY 只决定展示顺序。</p>
+</section>
+
+<section id="projection">
+  <span class="label">03 / 数据列的可见性</span>
+  <h2>窗口字段必须在输入中可用，但不一定要出现在最终 SELECT</h2>
+  <p>模拟多层 SQL：切换 inner 子查询是否保留 store，以及最终 SELECT 是否展示 store。观察外层窗口计算在哪一步需要该字段。</p>
+  <div class="control-line">
+    <label><input id="keep-key" type="checkbox" checked> 内层 SELECT 保留 store</label>
+    <label><input id="show-key" type="checkbox"> 最终 SELECT 显示 store</label>
+  </div>
+  <div class="pipeline" id="projection-pipeline" aria-live="polite"></div>
+  <pre><code id="projection-sql"></code></pre>
+  <div id="projection-status" class="result" aria-live="polite"></div>
+  <div class="tablebox"><table id="projection-table"></table></div>
+  <div class="note">没有 store 的子查询输出，外层看不到 store；数据库不会根据 order_id 自动回原表查找。最终投影只是选择输出列，逻辑输入包含哪些字段与最终展示哪些字段是两件事。GROUP BY 后不可用的普通字段也不能任意用于分区。</div>
+</section>
+
+<section id="filter">
+  <span class="label">04 / 过滤时机</span>
+  <h2>同一个 WHERE 条件，放在不同阶段会改变什么？</h2>
+  <p>用金额门槛演示同层 WHERE、CASE / FILTER 和外层 WHERE。保留全部对照记录，不满足输出条件的行标记为“过滤”。</p>
+  <div class="control-line">
+    <label class="control">过滤方式
+      <select id="filter-mode">
+        <option value="where">同层 WHERE：输入行先过滤</option>
+        <option value="case">CASE WHEN：只改变计算贡献</option>
+        <option value="filter">FILTER：只改变计算贡献</option>
+        <option value="outer">外层 WHERE：先算总额再过滤</option>
+      </select>
+    </label>
+    <label class="control">金额门槛（大于）
+      <select id="threshold"><option value="100">100</option><option value="150">150</option><option value="200">200</option></select>
+    </label>
+  </div>
+  <pre><code id="filter-sql"></code></pre>
+  <div id="filter-status" class="result" aria-live="polite"></div>
+  <div class="tablebox"><table id="filter-table"></table></div>
+  <div class="note">OVER(...) 内部没有 WHERE。CASE 的 ELSE 0 与 FILTER 不完全等价：一整个分区没有满足条件的记录时，前者 SUM 得到 0；后者没有可聚合的值，SUM 返回 NULL。切换门槛 150 可观察此差别。外层 WHERE 也能筛选 total，例如只保留累计金额大于 500 的分区内明细。</div>
+</section>
+
+<section id="rank">
+  <span class="label">05 / 排名及前后行</span>
+  <h2>排序决定行的位置，不同函数有不同的并列语义</h2>
+  <div class="split">
+    <div>
+      <h3>排名：同金额如何处理？</h3>
+      <pre><code>ROW_NUMBER() OVER (
+  PARTITION BY store ORDER BY amount DESC, order_id)
+RANK() OVER (
+  PARTITION BY store ORDER BY amount DESC)
+DENSE_RANK() OVER (
+  PARTITION BY store ORDER BY amount DESC)</code></pre>
+      <div class="tablebox"><table id="rank-table"></table></div>
+      <p class="small">A 的两条 150 元订单：ROW_NUMBER=1、2；RANK=1、1、下一条为3；DENSE_RANK=1、1、下一条为2。唯一排序键稳定 ROW_NUMBER，但若加入 RANK 就会打破金额并列。</p>
+    </div>
+    <div>
+      <h3>沿时间排序：前一行或后一行</h3>
+      <pre><code>LAG(amount) OVER (
+  PARTITION BY store ORDER BY day_no, order_id)
+LEAD(amount) OVER (
+  PARTITION BY store ORDER BY day_no, order_id)</code></pre>
+      <div class="tablebox"><table id="lag-table"></table></div>
+      <p class="small">LAG / LEAD 找的是排序后相邻行，不是前一天、后一天。越界默认 NULL；FIRST_VALUE / LAST_VALUE 则针对帧取值，可回到实验 02 验证默认 LAST_VALUE 和全帧的区别。</p>
+    </div>
+  </div>
+</section>
+
+<section id="nested">
+  <span class="label">06 / SQL 逻辑顺序</span>
+  <h2>可以对 GROUP BY 的结果再开窗口</h2>
+  <pre><code>SELECT store,
+       SUM(amount) AS store_total,
+       SUM(SUM(amount)) OVER () AS all_total
+FROM orders
+GROUP BY store
+ORDER BY store;</code></pre>
+  <div class="pipeline">
+    <div class="step"><span>1 · FROM / JOIN</span>5 行订单</div>
+    <div class="step"><span>2 · WHERE</span>保留 5 行</div>
+    <div class="step"><span>3 · GROUP BY / HAVING</span>2 行：A=400、B=200</div>
+    <div class="step"><span>4 · 窗口与 SELECT</span>2 行，每行新增 600</div>
+  </div>
+  <div class="tablebox"><table id="nested-table"></table></div>
+  <p>内层 SUM 先聚合普通分组；带 OVER 的外层 SUM 计算聚合行，所以 SUM(SUM(amount)) 合法。窗口之后再 DISTINCT、ORDER BY、LIMIT；计算窗口结果后筛选排名需外层查询，不能在同一层 WHERE 直接访问窗口别名。</p>
+  <div class="note">这套逻辑也解释了 MetricFlow 中间列：先得到日粒度累计指标，每行仍有日、周等字段；随后 LAST_VALUE 按周分区、按日排序，最后投影成周粒度结果。窗口函数不是时间范围 JOIN 本身。</div>
+</section>
+
+<footer>离线教学模拟 · 固定合成数据，无数据库连接或外部依赖。SQL 为语义示例，具体执行语法以数据库版本为准。</footer>
+</main>
+<script>
+'use strict';
+const orders = [
+  {id:1,store:'A',day:1,amount:100},
+  {id:2,store:'A',day:4,amount:150},
+  {id:3,store:'A',day:4,amount:150},
+  {id:4,store:'B',day:1,amount:80},
+  {id:5,store:'B',day:3,amount:120}
+];
+const byDay = (a,b) => a.day-b.day || a.id-b.id;
+const sum = rows => rows.reduce((s,row)=>s+row.amount,0);
+const storeRows = row => orders.filter(x=>x.store===row.store);
+const total = row => sum(storeRows(row));
+const cell = v => v===null?'NULL':v;
+function table(id, heads, rows, classes = []) {
+  const element = document.getElementById(id);
+  element.replaceChildren();
+  const thead = element.createTHead(), header = thead.insertRow();
+  for(const h of heads){const th=document.createElement('th');th.scope='col';th.textContent=h;header.append(th)}
+  const body = element.createTBody();
+  rows.forEach((row,i)=>{const tr=body.insertRow();if(classes[i])tr.className=classes[i];
+    for(const val of row)tr.insertCell().textContent=cell(val)
+  });
+}
+table('group-table',['门店','总金额'],['A','B'].map(s=>[s,sum(orders.filter(x=>x.store===s))]));
+table('original-table',['ID','门店','日序号','金额','总金额'],orders.map(r=>[r.id,r.store,r.day,r.amount,total(r)]));
+let selected=2;
+const modes = {
+  whole:{kind:'SUM',spec:''},
+  running:{kind:'SUM',spec:'ORDER BY day_no, order_id\n  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW'},
+  rows:{kind:'SUM',spec:'ORDER BY day_no, order_id\n  ROWS BETWEEN 1 PRECEDING AND CURRENT ROW'},
+  range:{kind:'SUM',spec:'ORDER BY day_no\n  RANGE BETWEEN 2 PRECEDING AND CURRENT ROW'},
+  default:{kind:'SUM',spec:'ORDER BY day_no'},
+  first:{kind:'FIRST_VALUE',spec:'ORDER BY day_no, order_id\n  ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING'},
+  lastDefault:{kind:'LAST_VALUE',spec:'ORDER BY day_no, order_id'},
+  lastFull:{kind:'LAST_VALUE',spec:'ORDER BY day_no, order_id\n  ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING'}
+};
+function frameFor(row,mode,partition){
+  const part=(partition?storeRows(row):orders.slice()).sort(byDay);
+  const idx=part.findIndex(x=>x.id===row.id);
+  let frame=part;
+  if(mode==='running'||mode==='lastDefault')frame=part.slice(0,idx+1);
+  if(mode==='rows')frame=part.slice(Math.max(0,idx-1),idx+1);
+  if(mode==='range')frame=part.filter(x=>x.day>=row.day-2&&x.day<=row.day);
+  if(mode==='default')frame=part.filter(x=>x.day<=row.day);
+  const value=mode==='first'?frame[0].amount:mode.startsWith('last')?frame[frame.length-1].amount:sum(frame);
+  return {part,frame,value};
+}
+function renderFrame(){
+ const mode=document.getElementById('frame-mode').value, partition=document.getElementById('partition').checked;
+ const current=orders.find(x=>x.id===selected);
+ const {frame,part,value}=frameFor(current,mode,partition);
+ const frameIds=new Set(frame.map(x=>x.id)), partIds=new Set(part.map(x=>x.id));
+ const cards=document.getElementById('cards');
+ // Keep the same button elements so keyboard focus is preserved between changes.
+ if(!cards.children.length) for(const r of orders){
+   const button=document.createElement('button');button.type='button';button.className='card';
+   button.innerHTML='<span>订单 '+r.id+' · '+r.store+' 门店</span><b>'+r.amount+' 元</b><span>第 '+r.day+' 日</span>';
+   button.addEventListener('click',()=>{selected=r.id;renderFrame()});
+   cards.append(button);
+ }
+ orders.forEach((r,i)=>{
+   const button=cards.children[i];button.className='card'+(frameIds.has(r.id)?' in-frame':'')+(r.id===selected?' current':'')+(!partIds.has(r.id)?' outside':'');
+   button.setAttribute('aria-pressed',String(r.id===selected));
+   button.setAttribute('aria-label','订单 '+r.id+'，'+r.store+' 门店，第 '+r.day+' 日，金额 '+r.amount+(frameIds.has(r.id)?'，参与窗口':'，不参与窗口'));
+ });
+ const kind=modes[mode].kind;
+ document.getElementById('frame-result').innerHTML='当前订单 <b>'+selected+'</b> · 分区 '+(partition?current.store:'全部')+' · 窗口行 '+frame.map(x=>x.id).join('、')+
+   '<br>'+(kind==='SUM'?frame.map(x=>x.amount).join(' + ')+' = ':kind+' 取值 = ')+'<strong>'+value+'</strong>';
+ const spec=[partition?'PARTITION BY store':'',modes[mode].spec].filter(Boolean).join('\n  ');
+ document.getElementById('frame-sql').textContent='SELECT order_id, store, day_no, amount,\n  '+kind+'(amount) OVER ('+(spec?'\n  '+spec+'\n':'')+') AS result\nFROM orders\nORDER BY order_id;';
+ table('frame-table',['ID','门店','日序号','原金额','窗口结果'],orders.map(x=>[x.id,x.store,x.day,x.amount,frameFor(x,mode,partition).value]),orders.map(x=>x.id===selected?'current-row':frameIds.has(x.id)?'frame-row':''));
+}
+document.getElementById('frame-mode').addEventListener('change',renderFrame);
+document.getElementById('partition').addEventListener('change',renderFrame);
+function renderProjection(){
+ const keep=document.getElementById('keep-key').checked, show=document.getElementById('show-key').checked;
+ const cols=keep?'order_id, store, amount':'order_id, amount';
+ document.getElementById('projection-pipeline').innerHTML=
+   '<div class="step"><span>原始表</span><code>order_id, store, amount</code></div>'+
+   '<div class="step"><span>内层输出 / 外层输入</span><code>'+cols+'</code></div>'+
+   '<div class="step"><span>窗口计算</span><code>'+(keep?'PARTITION BY store → total':'store 不存在，无法分区')+'</code></div>'+
+   '<div class="step"><span>最终投影</span><code>'+(keep?'order_id, '+(show?'store, ':'')+'amount, total':'无法输出')+'</code></div>';
+ document.getElementById('projection-sql').textContent='SELECT order_id, '+(show?'store, ':'')+'amount,\n  SUM(amount) OVER (PARTITION BY store) AS total\nFROM (\n  SELECT '+cols+' FROM orders\n) t\nORDER BY order_id;';
+ const status=document.getElementById('projection-status');status.className='result'+(keep?'':' error');
+ status.textContent=keep?'合法：计算分区时 store 可用，输出可以不展示该列。':'错误：外层查询缺少输入字段 store（例如 SQLite: no such column: store）。';
+ table('projection-table',show?['ID','门店','金额','总金额']:['ID','金额','总金额'],keep?orders.map(r=>show?[r.id,r.store,r.amount,total(r)]:[r.id,r.amount,total(r)]):[]);
+}
+document.getElementById('keep-key').addEventListener('change',renderProjection);
+document.getElementById('show-key').addEventListener('change',renderProjection);
+function renderFilter(){
+ const mode=document.getElementById('filter-mode').value,n=Number(document.getElementById('threshold').value);
+ const output=orders.filter(x=>mode!=='where'&&mode!=='outer'||x.amount>n);
+ let sql,expr='SUM(amount) OVER (PARTITION BY store)';
+ if(mode==='case')expr='SUM(CASE WHEN amount > '+n+' THEN amount ELSE 0 END) OVER (PARTITION BY store)';
+ if(mode==='filter')expr='SUM(amount) FILTER (WHERE amount > '+n+') OVER (PARTITION BY store)';
+ if(mode==='outer')sql='SELECT * FROM (\n  SELECT order_id, store, amount, '+expr+' AS total\n  FROM orders\n) t\nWHERE amount > '+n+'\nORDER BY order_id;';
+ else sql='SELECT order_id, store, amount,\n  '+expr+' AS total\nFROM orders'+(mode==='where'?'\nWHERE amount > '+n:'')+'\nORDER BY order_id;';
+ document.getElementById('filter-sql').textContent=sql;
+ let rows=orders.map(r=>{
+   const passed=r.amount>n,kept=output.some(x=>x.id===r.id),eligible=storeRows(r).filter(x=>mode==='outer'||x.amount>n);
+   const val=mode==='filter'&&!eligible.length?null:sum(eligible);
+   return [r.id,r.store,r.amount,mode==='outer'?'是':passed?'是':'否',kept?cell(val):'—',kept?'保留':'过滤'];
+ });
+ document.getElementById('filter-status').innerHTML='输出行数： <strong>'+output.length+'</strong> / 5；'+(mode==='where'?'先过滤，所以分子/分母可被改变。':mode==='outer'?'先计算完整门店总额，再过滤展示行。':'全部行保留，只有满足条件的值贡献 SUM。');
+ table('filter-table',['ID','门店','金额','参与 SUM','窗口总额','输出行'],rows);
+}
+document.getElementById('filter-mode').addEventListener('change',renderFilter);
+document.getElementById('threshold').addEventListener('change',renderFilter);
+function renderRank(){
+ const out=[],lag=[];
+ for(const store of ['A','B']){
+   const ranked=orders.filter(x=>x.store===store).sort((a,b)=>b.amount-a.amount||a.id-b.id);
+   const distinct=[...new Set(ranked.map(x=>x.amount))];
+   ranked.forEach((r,i)=>out.push([r.id,r.store,r.amount,i+1,ranked.findIndex(x=>x.amount===r.amount)+1,distinct.indexOf(r.amount)+1]));
+   const dated=ranked.slice().sort(byDay);
+   dated.forEach((r,i)=>lag.push([r.id,r.store,r.amount,i?dated[i-1].amount:null,i+1<dated.length?dated[i+1].amount:null]));
+ }
+ table('rank-table',['ID','门店','金额','ROW_NUMBER','RANK','DENSE_RANK'],out);
+ table('lag-table',['ID','门店','金额','LAG','LEAD'],lag);
+ table('nested-table',['门店','store_total','all_total'],['A','B'].map(s=>[s,sum(orders.filter(x=>x.store===s)),sum(orders)]));
+}
+renderFrame();renderProjection();renderFilter();renderRank();
+</script>
+</body>
+</html>

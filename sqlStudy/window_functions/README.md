@@ -8,6 +8,10 @@
 
 从基础到实战，请直接阅读 [SQL 窗口函数学习指南](SQL窗口函数学习指南.md)。
 
+## MetricFlow 项目实战
+
+如果要结合 dbt / MetricFlow 源码与累计指标学习，阅读 [完整会话学习笔记](../metricflow_metrics/README.md)，并打开其中的三份交互式 HTML 实验。
+
 ## 学习路线
 
 | 课次 | 主题 | 要解决的问题 |

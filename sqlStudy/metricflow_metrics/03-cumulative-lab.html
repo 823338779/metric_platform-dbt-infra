@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MetricFlow 学习实验 03｜时间脊与累计指标</title>
+<style>
+:root{--paper:#f7f7f2;--surface:#fff;--ink:#192d36;--muted:#52646d;--line:#dce3df;--accent:#086C61;--accent-bg:#e0f2ec;--warn:#895224;--warn-bg:#fff3dd;--navy:#122f41;--mono:ui-monospace,Consolas,monospace;--serif:"Noto Serif SC","Songti SC","STSong",serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}a{color:#076d65}p{margin:.5em 0 1em}h1,h2,h3{line-height:1.3;letter-spacing:-.025em;margin:.1em 0 .5em}h1{font:700 clamp(2rem,5vw,3.4rem)/1.2 var(--serif);letter-spacing:-.04em}h2{font-size:1.65rem}h3{font-size:1.1rem}small,.sub{color:var(--muted)}.wrap{width:min(1160px,calc(100% - 48px));margin:auto}.header{background:var(--navy);color:white;padding:22px 0 42px}.header a,.header .sub{color:#b3ded8}.header p{color:#e6f4f3;max-width:760px}.nav{font-size:14px;display:flex;flex-wrap:wrap;gap:16px;margin-bottom:35px}.tag{text-transform:uppercase;font:700 12px/1.5 var(--mono);letter-spacing:.1em;color:#89d7cb;margin-bottom:12px}.header .steps{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}.header .steps a{border:1px solid #64838b;border-radius:6px;text-decoration:none;padding:6px 12px}.section{margin:32px 0;padding:26px 28px;background:var(--surface);border:1px solid var(--line);border-radius:13px}.section-label{color:var(--accent);font:700 12px var(--mono);letter-spacing:.09em;margin-bottom:7px}.lead{font-size:18px;color:var(--muted);max-width:900px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:17px 0}.panel{border:1px solid var(--line);border-radius:9px;padding:16px;min-width:0;background:#fcfdfa}.panel strong{color:var(--accent)}.panel h3{margin-bottom:10px}.controls{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin:20px 0}label{display:grid;gap:5px;font-weight:650;font-size:14px;min-width:0}label.checkbox{display:flex;align-items:center;gap:8px;font-weight:500;padding:9px 0}select,input[type=number],input[type=date]{font:inherit;line-height:1.2;padding:9px 10px;border:1px solid #b8cbc7;background:white;border-radius:5px;color:var(--ink);max-width:100%;min-height:44px}button{font:inherit;color:inherit;border:1px solid #b8cbc7;background:white;border-radius:6px;cursor:pointer;padding:6px 10px}button:hover{background:var(--accent-bg)}:focus-visible{outline:3px solid #1b9a8d;outline-offset:3px}input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.kpi{padding:15px;background:#f0f5f3;border-left:3px solid var(--accent);border-radius:5px;min-width:0}.kpi span{font-size:.86rem;color:var(--muted);display:block}.kpi strong{display:block;font-size:clamp(1.3rem,3vw,2rem);line-height:1.35;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.callout{padding:13px 16px;background:var(--accent-bg);border-left:4px solid var(--accent);border-radius:4px;margin:15px 0}.warn{background:var(--warn-bg);border-color:#c3833b;color:#603813}.tablebox{overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:7px;margin:13px 0}table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}thead{background:#eaf0ed}th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{font-weight:700;color:#43585d}tbody tr:last-child td{border-bottom:0}tr.selected td,td.match{background:var(--accent-bg);font-weight:650}td.miss{color:#7a8b90}td.no-row{color:var(--warn);font-style:italic}td.num,th.num{text-align:right}td.matrix{text-align:center;padding:7px 9px}td.matrix.match{color:var(--accent)}.daystrip{display:flex;gap:6px;flex-wrap:wrap;margin:.7em 0 1em}.daystrip button{display:grid;gap:2px;min-width:70px;min-height:65px;text-align:center;font-size:13px;line-height:1.3}.daystrip button b{font-size:17px}.daystrip button.active{background:var(--accent);color:white;border-color:var(--accent)}.daystrip button.covered:not(.active){background:var(--accent-bg);border-color:var(--accent)}.legend{font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:16px}.legend span{display:inline-flex;align-items:center;gap:7px}.swatch{width:13px;height:13px;border-radius:3px;display:inline-block;border:1px solid #aac2bd}.swatch.hit{background:var(--accent-bg);border-color:var(--accent)}.swatch.sel{background:var(--accent);border-color:var(--accent)}pre{background:#172e3b;color:#f1f5f3;font:13px/1.6 var(--mono);padding:16px;border-radius:8px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}code{font-family:var(--mono);font-size:.92em}p code,li code,td code{color:#075e58;overflow-wrap:anywhere}.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;align-items:center;gap:8px;margin:20px 0}.flow div{border:1px solid var(--line);padding:13px;border-radius:7px;text-align:center;background:#f1f6f4}.flow b{display:block;font-size:16px}.flow i{font-style:normal;font-size:22px;color:var(--accent)}.barrow{display:grid;grid-template-columns:minmax(95px,1fr) minmax(25px,2fr) minmax(90px,auto);gap:11px;align-items:center;margin:12px 0;font-size:14px}.bar{height:16px;border-radius:3px;background:var(--accent);min-width:3px}.bar.track{background:#e9f0eb;position:relative}.bar.track .bar{background:#0a756a}.mutedbg{background:#f8faf8}.foot{font-size:14px;padding:5px 0 40px;color:var(--muted)}.toc{display:flex;gap:10px;flex-wrap:wrap}.numlist{padding-left:1.5em}.numlist li{margin:.4em 0}
+@media(max-width:760px){.wrap{width:calc(100% - 24px)}.header{padding:16px 0 30px}.section{padding:20px 15px;margin:20px 0}.grid{grid-template-columns:1fr}.cards{grid-template-columns:1fr 1fr}.cards .kpi:last-child{grid-column:1/-1}.flow{grid-template-columns:1fr}.flow i{transform:rotate(90deg);text-align:center}.controls>label{flex:1 1 145px}.nav{margin-bottom:28px}.barrow{grid-template-columns:1fr;gap:6px}.barrow .bar{max-width:100%}.tablebox{max-width:100%}}@media print{.header{background:white;color:var(--ink);padding:10px 0}.header p,.header a,.tag{color:var(--ink)}.section{break-inside:avoid}.nav,.steps,.controls{display:none}}
+</style>
+</head>
+<body>
+<header class="header">
+<div class="wrap">
+<nav class="nav" aria-label="学习导航"><a href="README.md">学习文档</a><a href="01-window-lab.html">01 SQL 窗口函数实验</a><a href="02-metric-types.html">02 指标类型实验</a><span aria-current="page">03 累计指标实验</span></nav>
+<div class="tag">METRICFLOW / LAB 03</div>
+<h1>一个累计值，是如何算出来的？</h1>
+<p>把时间脊上的每个统计日与事实表匹配，观察动态时间范围、输出时间粒度、二次聚合以及范围 JOIN 的成本。所有数据均为教学构造；页面计算在浏览器中完成，不连接数仓。</p>
+<div class="steps"><a href="#range">01 · 范围与匹配</a><a href="#period">02 · 跨粒度二次聚合</a><a href="#scale">03 · 性能与可加性</a><a href="#review">04 · 总结</a></div>
+</div></header>
+<main class="wrap">
+<section class="section" id="range">
+<div class="section-label">01 / RANGE JOIN</div><h2>时间脊定义统计日期，事实表提供金额</h2>
+<p class="lead">一个事实记录可以为多个统计日贡献信息；一个统计日又可能读取多条事实记录。累计的范围与最终按天、按周、按月输出是两个独立决定。</p>
+<div class="grid">
+<div class="panel"><h3>第一阶段：每个统计日期怎么算</h3><p><strong>window</strong> → 以当前统计日为上界，向前滚动指定长度。<br><strong>grain_to_date</strong> → 取当前自然周期起点。<br><strong>都不设</strong> → 从全部可读历史开始。</p><small>window 与 grain_to_date 互斥。SQL 业务时间窗口 ≠ SQL 窗口函数。</small></div>
+<div class="panel"><h3>第二阶段：最终输出有哪些行</h3><p><strong>group_by</strong> → 决定输出日期粒度。<br><strong>period_agg</strong> → 从查询周期内的细粒度累计值取 first / last / average。</p><small>细粒度值已算好才执行二次聚合。不是从原始时间窗口中取第一条订单。</small></div>
+</div>
+<div class="controls" aria-label="累计实验参数">
+<label>教学数据<select id="scenario"><option value="sparse">缺失日期：3 月 14–27 日</option><option value="cross">跨月：1 月 28 日–2 月 4 日</option><option value="week">两周示例：近 3 天 + period_agg</option></select></label>
+<label>计算规则<select id="mode"><option value="rolling">window（滚动）</option><option value="all">全历史累计</option><option value="period">grain_to_date（周期内累计）</option><option value="simple">普通 Simple（当天）</option></select></label>
+<label>时间范围<select id="window"><option value="3">3 days</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="month">1 month</option></select></label>
+<label>自然周期<select id="cycle" disabled><option value="week">WTD / week</option><option value="month" selected>MTD / month</option><option value="quarter">QTD / quarter</option><option value="year">YTD / year</option></select></label>
+<label class="checkbox"><input id="dense" type="checkbox"> 额外补齐空窗口，并补 0</label>
+</div>
+<div class="legend"><span><i class="swatch sel"></i>当前选中的统计日</span><span><i class="swatch hit"></i>当前计算范围（日期带）</span><span>— 表示当天无事实记录</span></div>
+<div id="dates" class="daystrip" aria-label="选取统计日"></div>
+<p id="bounds" class="callout" aria-live="polite"></p>
+<div class="cards">
+<div class="kpi"><span>当前统计日期</span><strong id="selectedDate">—</strong></div><div class="kpi"><span>匹配事实行数</span><strong id="matchCount">—</strong></div><div class="kpi"><span>累计指标值</span><strong id="matchedSum">—</strong></div>
+</div>
+<div class="grid">
+<div><h3>事实输入并不会自动增行</h3><div class="tablebox"><table><thead><tr><th>事实日期</th><th>金额</th><th>匹配当前日？</th></tr></thead><tbody id="factTable"></tbody></table></div></div>
+<div><h3>生成逻辑（简化 SQL）</h3><pre id="rangeSql"></pre><p id="emptyNote" class="sub" aria-live="polite"></p></div>
+</div>
+<h3>M:N 匹配矩阵</h3>
+<p>横向是一条事实记录，纵向是一个统计日期。绿色勾表示 <code>JOIN ON</code> 匹配。某一列可被多行使用，某一行可匹配多列；这是逻辑 JOIN 粒度，不是时间脊表天然属于 N 端。</p>
+<div class="tablebox"><table id="matrixTable" aria-label="时间脊到事实的匹配矩阵"></table></div>
+<p class="sub" id="pairCount"></p>
+<div class="callout"><b>角色不同：</b>普通日期等值关联时，时间脊每天一行，是 1 端，事实表一日多条，是 N 端；累计范围 JOIN 形成 M:N。JOIN 后粒度 = 统计日期 × 匹配事实行，再由 GROUP BY t.ds 折叠成每日累计值。驱动表不等于 N 端，输出粒度也不等于 JOIN 粒度。</div>
+<h3>月份天数不足：减 1 month 不等于减 30 days</h3>
+<div class="controls"><label>选一个日期，自己观察<input id="monthDate" type="date" min="1900-01-01" max="2099-12-31" value="2025-03-31"></label><button id="leap">切换到闰年 2024-03-31</button><button id="feb">切换到 2025-02-28</button></div>
+<div class="tablebox"><table><thead><tr><th>规则</th><th>计算下界</th><th>包含的日粒度范围</th><th>天数</th></tr></thead><tbody id="monthResult"></tbody></table></div>
+<p class="sub">月减法的示例采用 PostgreSQL 日期语义：目标月份无同一日时取最后一个有效日。MetricFlow 的 window 范围下界使用严格大于（&gt;），上界 ≤ 当前日。相反，grain_to_date 起点包含等号（≥）。执行其他数据库或时间戳粒度时要核对实际方言和时区。</p>
+</section>
+
+<section class="section" id="period">
+<div class="section-label">02 / WINDOW REAGGREGATION</div><h2>先算每天，再决定每周 / 每月输出哪个值</h2>
+<p class="lead">同一套第一阶段结果，切换查询粒度与 period_agg 后，业务含义随之变化。这里展示实际有输出的细粒度行；若输入只有半个月，last 只能取实际存在的最后一行，不会凭空产生月底。</p>
+<div class="controls"><label>输出时间粒度<select id="grain"><option value="day">day 每日</option><option value="week" selected>week 每周（周一起）</option><option value="month">month 每月</option><option value="quarter">quarter 每季度</option><option value="year">year 每年</option></select></label><label>period_agg<select id="agg"><option value="first">first</option><option value="last" selected>last</option><option value="average">average</option></select></label><label>时间脊展示结束日<select id="cutoff"><option value="all">覆盖整段教学日期</option><option value="partial">仅前半段日期</option></select></label></div>
+<div class="flow"><div><b>范围 JOIN</b><small>t.ds 匹配原始事实</small></div><i>→</i><div><b>GROUP BY 日期</b><small>每日累计输入</small></div><i>→</i><div><b>Window Reaggregation</b><small id="flowCaption">LAST_VALUE OVER</small></div></div>
+<div class="grid">
+<div><h3>第一阶段实际日期与值</h3><div class="tablebox"><table><thead><tr><th>日期</th><th>当日事实金额</th><th>当前累计值</th></tr></thead><tbody id="dailyValues"></tbody></table></div></div>
+<div><h3>最终输出（与左表联动）</h3><div class="tablebox"><table><thead><tr><th>输出周期（起点）</th><th>聚合的实际日期</th><th>最终金额</th></tr></thead><tbody id="periodValues"></tbody></table></div><p id="periodHint" class="callout"></p></div>
+</div>
+<div class="grid"><div><h3>第一阶段：时间条件，不用 OVER</h3><pre id="periodStage1"></pre></div><div><h3>第二阶段：需要时才使用 OVER</h3><pre id="periodStage2"></pre></div></div>
+<p>Case 11：<code>revenue_all_time</code> 是全历史累计，<code>period_agg: last</code>，按周查询。<code>LAST_VALUE</code> 用完整周分区的第一行至最后一行边界，而非默认结束于当前行的 Frame。窗口计算仍保留日粒度，最后需要按周消除重复输出。以下示意 YAML 采用工程 MetricFlow 内部格式（复用 gross_revenue），不同于 dbt 新版用户 YAML。</p>
+<pre>metric:
+  name: revenue_all_time
+  type: cumulative
+  type_params:
+    cumulative_type_params:
+      metric:
+        name: gross_revenue
+      period_agg: last
+
+# 查询请求
+metric_names=["revenue_all_time"]
+group_by_names=["metric_time__week"]</pre>
+<div class="callout">选择“跨月”数据后历史累计与 grain_to_date: month 的 2 月 1 日不同；切换普通 Simple 并按月查询，完整自然月金额等于 SUM 类型 MTD 的期末 last（前提数据、时间条件与业务粒度相同）。改变第二阶段展示日期到前半段，last 随实际计算行变化；上方匹配矩阵仍展示完整的教学时间脊。</div>
+<p class="sub">此实验以实际选中时间脊日期计算；两步 SQL 省略展示日期限制，模拟 SQL 逻辑。真实 MetricFlow 的日期约束可能按查询粒度扩展边界、保留历史以支持累计或经过优化；应检查对应版本生成 SQL 和时间脊覆盖，不要把本页截止日等同于所有 API 的 time_constraint_end。</p>
+</section>
+
+<section class="section" id="scale">
+<div class="section-label">03 / PERFORMANCE</div><h2>范围 JOIN 的行数膨胀究竟多大？</h2>
+<p class="lead">在每天固定新增 N 条事实、连续 n 天、无预先历史的理想单维度算例中，第 i 个统计日有 i×N 条历史事实匹配。全历史累计的逻辑匹配量为 N×n×(n+1)/2，随 n 二次增长。</p>
+<div class="controls"><label>连续天数 n<input type="number" id="nDays" value="365" min="1" max="3660" step="1"></label><label>日事实行数 N<input type="number" id="nRows" value="100000" min="1" max="10000000" step="1"></label><label>统计范围<select id="scaleMode"><option value="all">全历史，每天结果</option><option value="end">全历史，仅最后一天</option><option value="7">滚动 7 天，每天结果</option></select></label></div>
+<div class="cards"><div class="kpi"><span>扫描的原始行（假设全段）</span><strong id="originalRows">—</strong></div><div class="kpi"><span>逻辑范围 JOIN 匹配量</span><strong id="joinRows">—</strong></div><div class="kpi"><span>平均逻辑匹配倍数</span><strong id="multiplier">—</strong></div></div>
+<div class="barrow"><span>事实原始行</span><div class="bar track"><div id="originalBar" class="bar"></div></div><span id="originalLabel"></span></div>
+<div class="barrow"><span>直接范围 JOIN</span><div class="bar track"><div id="rangeBar" class="bar"></div></div><span id="rangeLabel"></span></div>
+<div class="barrow"><span>每日预聚合再 JOIN</span><div class="bar track"><div id="preBar" class="bar"></div></div><span id="preLabel"></span></div>
+<div class="barrow"><span>日期等值 JOIN + 窗口</span><div class="bar track"><div id="windowBar" class="bar"></div></div><span id="windowLabel"></span></div>
+<p class="sub">绿色长度采用 log10(行数+1) 比例，以便同时看到大、小数量级；标签给出准确行数。日期等值 JOIN 方案仍须读取和预聚合事实；图中仅显示聚合后匹配行数。</p>
+<p id="scaleHint" class="callout"></p>
+<div class="grid">
+<div class="panel"><h3>预聚合 + 范围 JOIN</h3><p>若最终是 SUM 这种可加聚合，先按日及必须保留的维度分组，再做相同的范围关联。原来每日期 N 行可能变成一天一行，但多日互相匹配仍存在。</p><pre>WITH daily AS (
+  SELECT order_date, SUM(amount) AS amt
+  FROM orders GROUP BY order_date
+)
+SELECT t.ds, SUM(d.amt)
+FROM time_spine t JOIN daily d
+  ON d.order_date &lt;= t.ds
+GROUP BY t.ds;</pre></div>
+<div class="panel"><h3>等值 JOIN + SUM OVER</h3><p>对可加指标，可用连续日期补齐和累计窗口，避开跨日期匹配。需先保留计算所需历史，外层再筛选显示范围。</p><pre>WITH daily AS (
+  SELECT order_date, SUM(amount) AS amt
+  FROM orders GROUP BY order_date
+), cumulative AS (
+  SELECT t.ds, SUM(d.amt) OVER (
+    ORDER BY t.ds ROWS BETWEEN
+    UNBOUNDED PRECEDING AND CURRENT ROW
+  ) AS total
+  FROM time_spine t LEFT JOIN daily d
+    ON t.ds = d.order_date
+)
+SELECT * FROM cumulative
+WHERE ds BETWEEN :start AND :end;</pre></div>
+</div>
+<p>该教学优化是对有条件的 SUM 计算的变换，并非宣称当前所有 MetricFlow 路径已经实现。实际可考虑限制时间脊查询范围、rolling / grain_to_date 上界、按日期和维度预聚合等。日期等值 JOIN 需要完整连续的日期和正确的维度组合，保证历史范围。空窗口是缺行、NULL、0 各有语义，不可不加判断替换。例如全历史累计不能只保留本月原始事实；简单过滤整个计算阶段会丢历史。</p>
+<h3>为什么不能把所有累计指标都优化成 SUM OVER？</h3>
+<p>切换每日用户集合。每日去重用户数总是 2、2，但真实历史去重数可能为 2、3、4。</p>
+<div class="controls"><label>第 2 天访问用户<select id="users"><option value="same">A、B（完全重叠）</option><option value="some" selected>B、C（部分重叠）</option><option value="none">C、D（完全不重叠）</option></select></label></div>
+<div class="grid"><div class="panel"><h3>错误做法：先丢失用户明细</h3><div class="flow" style="grid-template-columns:1fr auto 1fr"><div><b>2 + 2</b><small>两天分别 COUNT DISTINCT</small></div><i>→</i><div><b style="color:#895224">4</b><small>SUM OVER 错把它们直接相加</small></div></div></div><div class="panel"><h3>正确做法：跨日用户集合并集</h3><p>第 1 日：A、B<br>第 2 日：<b id="day2">B、C</b></p><p id="unionText" class="callout"></p></div></div>
+<div class="tablebox"><table><thead><tr><th>聚合类型</th><th>可否直接 SUM 每日值</th><th>正确的状态合并</th></tr></thead><tbody>
+<tr><td>SUM</td><td>是</td><td>SUM 每日和</td></tr><tr><td>COUNT</td><td>是（同口径非重叠分组）</td><td>SUM 每日计数</td></tr><tr><td>COUNT DISTINCT</td><td>否</td><td>保留 ID 跨日去重；特定全历史口径可用首次出现日累计</td></tr><tr><td>AVG</td><td>否</td><td>合并 SUM 和 COUNT 后相除；不是平均每个日均值</td></tr><tr><td>MIN / MAX</td><td>否</td><td>对每日最小 / 最大值再做 MIN / MAX</td></tr></tbody></table></div>
+<p class="sub">例如日 1 只有一条金额 100，日 2 三条金额均为 10，日均值之平均=(100+10)/2=55；真实整体 AVG=(100+30)/4=32.5。这里是算术和逻辑行数，不是 MetricFlow 或数据库压测数据。</p>
+</section>
+
+<section class="section" id="review">
+<div class="section-label">04 / CHECK YOUR MODEL</div><h2>快速复习：分清四件事</h2>
+<ol class="numlist"><li><b>物理粒度：</b>事实表是一行订单还是一行订单明细？时间脊通常每天一行，并不是某个业务事实的主键。</li><li><b>计算窗口：</b>window 固定滚动，grain_to_date 自然周期内累计，都不配置全历史。没有新增事实也可能有累计值。</li><li><b>输出粒度：</b>metric_time__day / week / month 说明多久输出一个结果，不会改变 YAML 定义的累计范围。</li><li><b>二次聚合：</b>first / last / average 对已算好的累计日值按输出周期处理；完整窗口是为了取周期内一致的最后值，最后再去除重复周期行。</li></ol>
+<div class="grid"><div class="panel"><h3>练习 A｜月累计还是近一个月？</h3><p>业务要求“截至 3 月 20 日的本月销售”。应该用哪一个参数？</p><details><summary>查看答案</summary><p>grain_to_date: month，统计 3 月 1 日–3 月 20 日。window: 1 month 按日期减一个月、严格排除下界，通常跨越自然月。只需要自然月总额，直接 Simple 按月聚合即可（同日期范围）。</p></details></div><div class="panel"><h3>练习 B｜月末没有事实</h3><p>只有 3 月 20 日的 400 元，近 7 天累计在 3 月 26 日和 3 月 27 日是否有结果？</p><details><summary>查看答案</summary><p>若时间脊覆盖两天、滚动窗口为 (当前日-7天, 当前日]，3 月 26 日仍匹配 3 月 20 日，值 400；3 月 27 日无匹配，默认 INNER JOIN 无结果行。另行连接完整时间脊再补 0 是不同语义。</p></details></div></div>
+<p>源码学习入口（实际服务钉住的 MetricFlow 基线）：<a href="https://github.com/823338779/metricflow/blob/1dcd81c4216b37eda1ea7d27d865baef2a8e2fa2/metricflow/dataflow/builder/dataflow_plan_builder.py">DataflowPlanBuilder</a>。结合 <code>JoinOverTimeRangeNode</code>、<code>AggregateSimpleMetricInputsNode</code>、<code>WindowReaggregationNode</code> 搜索对应构建和 SQL 转换路径；共享会话中的 Case 11 是教学示例，本文不声称本学习分支包含或运行该测试。日/月、时区、边界及 SQL 方言以实际部署的源码版本与生成 SQL 为准。</p>
+</section>
+</main>
+<footer class="wrap foot">SQL &amp; MetricFlow 学习系列 · 离线 HTML / 无第三方资源 · <a href="README.md">返回学习文档</a></footer>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const DAY = 86400000;
+const iso = t => new Date(t).toISOString().slice(0,10);
+const date = s => Date.parse(s + 'T00:00:00Z');
+const fmt = x => x === null ? '无结果' : Number(x.toFixed(2)).toLocaleString('zh-CN');
+const countFmt = x => x.toLocaleString('zh-CN');
+const val = id => $(id).value;
+const facts = (list) => list.map(([s,a], i) => ({d:date(s),a,id:i+1}));
+const span = (a,b) => Array.from({length:Math.round((b-a)/DAY)+1}, (_,i)=>a+i*DAY);
+const scenarios = {
+  sparse:{start:date('2025-03-14'),end:date('2025-03-27'),selected:date('2025-03-21'),facts:facts([['2025-03-14',100],['2025-03-18',200],['2025-03-19',300],['2025-03-20',400]])},
+  cross:{start:date('2024-01-28'),end:date('2024-02-04'),selected:date('2024-02-01'),facts:span(date('2024-01-28'),date('2024-02-04')).map((d,i)=>({d,a:100,id:i+1}))},
+  week:{start:date('2024-01-27'),end:date('2024-02-04'),selected:date('2024-01-29'),facts:span(date('2024-01-27'),date('2024-02-04')).map((d,i)=>({d,a:(i+1)*10,id:i+1}))}
+};
+let selected = scenarios.sparse.selected;
+function startOf(t, unit){
+  const d = new Date(t), y=d.getUTCFullYear(),m=d.getUTCMonth(),n=d.getUTCDate();
+  if(unit==='week')return Date.UTC(y,m,n-((d.getUTCDay()+6)%7));
+  if(unit==='month')return Date.UTC(y,m,1);
+  if(unit==='quarter')return Date.UTC(y,Math.floor(m/3)*3,1);
+  if(unit==='year')return Date.UTC(y,0,1);
+  return t;
+}
+function minusMonth(t){
+  const d=new Date(t),y=d.getUTCFullYear(),m=d.getUTCMonth(),n=d.getUTCDate();
+  const maxDay=new Date(Date.UTC(y,m,0)).getUTCDate();
+  return Date.UTC(y,m-1,Math.min(n,maxDay));
+}
+function lower(t, mode, win, cycle, oldest){
+  if(mode==='all')return oldest;
+  if(mode==='simple')return t;
+  if(mode==='period')return startOf(t,cycle);
+  const bound=win==='month'?minusMonth(t):t-Number(win)*DAY;
+  return bound+DAY; // date grain, strictly greater than SQL lower bound
+}
+function matching(fs,t,mode,win,cycle,oldest){
+  const l=lower(t,mode,win,cycle,oldest);
+  return fs.filter(f=>f.d>=l && f.d<=t);
+}
+function settings(){
+  const data=scenarios[val('scenario')];
+  return {data,mode:val('mode'),win:val('window'),cycle:val('cycle'),dense:$('dense').checked,
+      oldest:Math.min(...data.facts.map(f=>f.d),data.start)};
+}
+function compute(t,s){
+  const matches=matching(s.data.facts,t,s.mode,s.win,s.cycle,s.oldest);
+  return {matches,total:matches.length?matches.reduce((v,f)=>v+f.a,0):s.dense?0:null};
+}
+function statement(s){
+  const rule=s.mode==='all'?'o.order_date <= t.ds':s.mode==='simple'?'o.order_date = t.ds':s.mode==='period'
+    ?`o.order_date <= t.ds\n AND o.order_date >= DATE_TRUNC('${s.cycle}', t.ds)`
+    :`o.order_date <= t.ds\n AND o.order_date > t.ds - INTERVAL '${s.win==='month'?'1 month':s.win+' days'}'`;
+  return `SELECT t.ds, ${s.dense?'COALESCE(SUM(o.amount), 0)':'SUM(o.amount)'} AS amount\nFROM time_spine t\n${s.dense?'LEFT':'INNER'} JOIN orders o\n ON ${rule}\nGROUP BY t.ds;`;
+}
+function renderRange(){
+  const s=settings();
+  $('window').disabled=s.mode!=='rolling';
+  $('cycle').disabled=s.mode!=='period';
+  const low=lower(selected,s.mode,s.win,s.cycle,s.oldest), all=span(s.data.start,s.data.end),cur=compute(selected,s);
+  const dates=$('dates');dates.replaceChildren();
+  for(const t of all){
+    const same=s.data.facts.filter(f=>f.d===t),b=document.createElement('button');
+    b.type='button'; b.className=(t===selected?'active ':'')+(t>=low&&t<=selected?'covered':'');
+    b.setAttribute('aria-pressed',String(t===selected)); b.setAttribute('aria-label',iso(t)+'，当日金额 '+(same.length?same.reduce((a,f)=>a+f.a,0):'无记录'));
+    b.innerHTML='<span>'+iso(t).slice(5)+'</span><b>'+(same.length?fmt(same.reduce((a,f)=>a+f.a,0)):'—')+'</b>';
+    b.addEventListener('click',()=>{selected=t;renderAll();$('dates').children[all.indexOf(t)]?.focus();}); dates.append(b);
+  }
+  const l=s.mode==='all'?'全部可读历史（教学数据自 '+iso(s.oldest)+' 起）':iso(low)+' 至 '+iso(selected);
+  $('bounds').textContent='当前日 '+iso(selected)+' 的计算范围：'+l+'（包含当天）'+(s.mode==='rolling'?'；SQL 下界为 '+iso(low-DAY)+'，严格大于下界。':'。');
+  $('selectedDate').textContent=iso(selected);
+  $('matchCount').textContent=cur.matches.length;
+  $('matchedSum').textContent=cur.total===null?'无结果行':fmt(cur.total)+' 元';
+  $('factTable').innerHTML=s.data.facts.map(f=>'<tr class="'+(cur.matches.includes(f)?'selected':'')+'"><td>'+iso(f.d)+'</td><td class="num">'+fmt(f.a)+'</td><td>'+ (cur.matches.includes(f)?'✓ 匹配':'— 不匹配')+'</td></tr>').join('');
+  $('rangeSql').textContent=statement(s);
+  $('emptyNote').textContent=cur.matches.length?'存在匹配事实，聚合结果可返回。':s.dense?'无匹配事实；本页额外使用 LEFT JOIN + COALESCE 产生 0（非原始 INNER JOIN 的结果）。':'无匹配事实，INNER JOIN 不会产生这个统计日期的结果行。';
+  let pairs=0;
+  const matrixRows=all.map(t=>{
+    const c=compute(t,s);pairs+=c.matches.length;
+    return '<tr class="'+(t===selected?'selected':'')+'"><td>'+iso(t)+'</td>'+s.data.facts.map(f=>'<td class="matrix '+(c.matches.includes(f)?'match':'miss')+'">'+(c.matches.includes(f)?'✓':'—')+'</td>').join('')+'<td class="'+(c.total===null?'no-row':'num')+'">'+(c.total===null?'无行':fmt(c.total))+'</td></tr>';
+  }).join('');
+  $('matrixTable').innerHTML='<thead><tr><th>统计日</th>'+s.data.facts.map(f=>'<th>'+iso(f.d).slice(5)+' / '+fmt(f.a)+'</th>').join('')+'<th>日结果</th></tr></thead><tbody>'+matrixRows+'</tbody>';
+  $('pairCount').textContent='本矩阵中事实记录 '+s.data.facts.length+' 行、时间脊 '+all.length+' 行、事实匹配对 '+pairs+' 对、日输出 '+all.filter(t=>compute(t,s).total!==null).length+' 行。';
+}
+function renderMonth(){
+  const t=date(val('monthDate'));if(!Number.isFinite(t))return;
+  const rows=[['window: 1 month',minusMonth(t)+DAY,'>'+iso(minusMonth(t))],['window: 30 days',t-29*DAY,'>'+iso(t-30*DAY)],['grain_to_date: month',startOf(t,'month'),'≥'+iso(startOf(t,'month'))]];
+  $('monthResult').innerHTML=rows.map(([name,l,b])=>'<tr><td>'+name+'</td><td>'+b+'</td><td>'+iso(l)+' ～ '+iso(t)+'</td><td class="num">'+(Math.round((t-l)/DAY)+1)+'</td></tr>').join('');
+}
+function renderPeriod(){
+  const s=settings(),grain=val('grain'),agg=val('agg');
+  $('agg').disabled=grain==='day'||s.mode==='simple';
+  const all=span(s.data.start,s.data.end);
+  const daily=all.slice(0,val('cutoff')==='partial'?Math.ceil(all.length/2):all.length).map(t=>{
+    const c=compute(t,s),same=s.data.facts.filter(f=>f.d===t);
+    return {t,total:c.total,actual:same.length?same.reduce((a,f)=>a+f.a,0):null};
+  });
+  $('dailyValues').innerHTML=daily.map(d=>'<tr class="'+(d.t===selected?'selected':'')+'"><td>'+iso(d.t)+'</td><td class="num">'+(d.actual===null?'—':fmt(d.actual))+'</td><td class="'+(d.total===null?'no-row':'num')+'">'+(d.total===null?'无行':fmt(d.total))+'</td></tr>').join('');
+  const groups=new Map();
+  for(const d of daily){
+    if(d.total===null)continue;
+    const k=startOf(d.t,grain);
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k).push(d);
+  }
+  const method=s.mode==='simple'?'sum':grain==='day'?'same':agg;
+  $('periodValues').innerHTML=[...groups].map(([k,rows])=>{
+    const totals=rows.map(r=>r.total);
+    const chosen=method==='sum'?totals.reduce((a,b)=>a+b,0):method==='average'?totals.reduce((a,b)=>a+b,0)/totals.length:method==='first'||method==='same'?totals[0]:totals.at(-1);
+    const range=(method==='first'||method==='same')?iso(rows[0].t):method==='last'?iso(rows.at(-1).t):iso(rows[0].t)+' 至 '+iso(rows.at(-1).t)+'（'+rows.length+' 行）';
+    return '<tr><td>'+iso(k)+'</td><td>'+range+'</td><td class="num">'+fmt(chosen)+'</td></tr>';
+  }).join('')||'<tr><td colspan="3">无结果行</td></tr>';
+  $('periodStage1').textContent=statement(s);
+  if(s.mode==='simple'){
+    $('flowCaption').textContent='普通 GROUP BY + SUM';
+    $('periodHint').textContent='Simple 按指定时间粒度直接聚合原始事实即可。这里用日 SUM 再 SUM 只是等价的教学分解（可加指标、同一计算口径）。';
+    $('periodStage2').textContent=s.dense?`-- 保留补齐后的日期，再按周期汇总\nSELECT DATE_TRUNC('${grain}', ds),\n       SUM(amount)\nFROM daily GROUP BY 1;`:`-- 普通 Simple 可直接聚合（同范围）\nSELECT DATE_TRUNC('${grain}', order_date),\n       SUM(amount)\nFROM orders GROUP BY 1;`;
+  }else if(grain==='day'){
+    $('flowCaption').textContent='直接输出日值';
+    $('periodHint').textContent='输出粒度和计算粒度都是天，没有再聚合成较粗时间粒度的需求；period_agg 不改变这一步的日值。';
+    $('periodStage2').textContent='SELECT ds, amount FROM daily;\n-- 原始累计阶段没有 SQL OVER';
+  }else{
+    const fn={first:'FIRST_VALUE',last:'LAST_VALUE',average:'AVG'}[agg];
+    $('flowCaption').textContent=fn+' OVER';
+    $('periodHint').textContent=agg==='first'?'first 取该查询周期内第一条已经计算好的日累计值。':agg==='last'?'last 取该查询周期内最后一条实际计算日值，不是固定自然月末，也不是原始事实中的最后一条。':'average 取该查询周期内这些日累计值的平均；无输出行不参与平均，额外补成 0 则会改变分母。';
+    $('periodStage2').textContent=`SELECT DISTINCT\n DATE_TRUNC('${grain}', ds) AS period,\n ${fn}(amount) OVER (\n   PARTITION BY DATE_TRUNC('${grain}', ds)\n   ORDER BY ds\n   ROWS BETWEEN UNBOUNDED PRECEDING\n            AND UNBOUNDED FOLLOWING\n ) AS amount\nFROM daily;`;
+  }
+}
+function numInput(id,min,max){
+  const n=Number(val(id));return Math.min(max,Math.max(min,Number.isFinite(n)?Math.floor(n):min));
+}
+function renderScale(){
+  const n=numInput('nDays',1,3660),N=numInput('nRows',1,10000000),mode=val('scaleMode');
+  const pairs=mode==='all'?n*(n+1)/2:mode==='end'?n:(n<=7?n*(n+1)/2:28+7*(n-7));
+  const rows=n*N,j=pairs*N,afterEq=n;
+  $('originalRows').textContent=countFmt(rows);$('joinRows').textContent=countFmt(j);$('multiplier').textContent=fmt(j/rows)+'×';
+  for(const [bar,id,v] of [['originalBar','originalLabel',rows],['rangeBar','rangeLabel',j],['preBar','preLabel',pairs],['windowBar','windowLabel',afterEq]]) {
+    $(bar).style.width=(Math.log10(v+1)/Math.log10(Math.max(rows,j)+1)*100)+'%';$(id).textContent=countFmt(v)+' 行';
+  }
+  $('scaleHint').textContent=mode==='all'?'365 天 × 10 万的初始示例得到 66.795 亿匹配对、183 倍膨胀；当前选择按 n(n+1)/2 计算，日预聚合后 '+countFmt(pairs)+' 对。':mode==='end'?'仅取最后日期，每笔历史事实只需匹配一次。示例匹配倍数为 1。实际前一阶段依然要扫描必要历史。':'连续 7 天滚动范围，每笔事实至多匹配 7 个统计日；当前估算已考虑初始日期不足 7 天。';
+}
+function renderUsers(){
+  const users={same:['A','B'],some:['B','C'],none:['C','D']}[val('users')];
+  const unique=[...new Set(['A','B',...users])];
+  $('day2').textContent=users.join('、');
+  $('unionText').textContent='所有不同用户：'+unique.join('、')+'；真实 COUNT(DISTINCT user_id) = '+unique.length+'。'+(unique.length===4?'直接相加偶然正确，但无法保证。':'直接累计每日去重数错误。');
+}
+function renderAll(){renderRange();renderPeriod();}
+$('scenario').addEventListener('change',()=>{selected=scenarios[val('scenario')].selected;renderAll();});
+for(const id of ['mode','window','cycle','dense'])$(id).addEventListener('change',renderAll);
+for(const id of ['grain','agg','cutoff'])$(id).addEventListener('change',renderPeriod);
+$('monthDate').addEventListener('change',renderMonth);
+$('leap').addEventListener('click',()=>{$('monthDate').value='2024-03-31';renderMonth();});
+$('feb').addEventListener('click',()=>{$('monthDate').value='2025-02-28';renderMonth();});
+for(const id of ['nDays','nRows','scaleMode'])$(id).addEventListener('input',renderScale);
+for(const [id,max] of [['nDays',3660],['nRows',10000000]])$(id).addEventListener('change',()=>{$(id).value=String(numInput(id,1,max));renderScale();});
+$('users').addEventListener('change',renderUsers);
+renderAll();renderMonth();renderScale();renderUsers();
+</script>
+</body>
+</html>
