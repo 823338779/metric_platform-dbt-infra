@@ -1,0 +1,1425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MetricFlow Case 10 拓扑图全链路可视化分析</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #0f172a;
+      --content: #1e293b;
+      --card: #111827;
+      --border: #334155;
+      --card-border: #334155;
+      --foreground: #f8fafc;
+      --muted-foreground: #94a3b8;
+      --placeholder: #64748b;
+      --code-foreground: #e2e8f0;
+      --primary: #38bdf8;
+      --primary-foreground: #0f172a;
+      --secondary: #1e293b;
+      --secondary-foreground: #e2e8f0;
+      --success: #4ade80;
+      --warning: #fbbf24;
+      --error: #f87171;
+      --chart-1: #38bdf8;
+      --chart-2: #818cf8;
+      --chart-3: #34d399;
+      --chart-4: #c084fc;
+      --chart-5: #fb923c;
+      --chart-6: #f472b6;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --background: #f8fafc;
+        --content: #f1f5f9;
+        --card: #ffffff;
+        --border: #cbd5e1;
+        --card-border: #e2e8f0;
+        --foreground: #0f172a;
+        --muted-foreground: #475569;
+        --placeholder: #94a3b8;
+        --code-foreground: #1e293b;
+        --primary: #0284c7;
+        --primary-foreground: #ffffff;
+        --secondary: #e2e8f0;
+        --secondary-foreground: #1e293b;
+        --success: #16a34a;
+        --warning: #d97706;
+        --error: #dc2626;
+        --chart-1: #0284c7;
+        --chart-2: #4f46e5;
+        --chart-3: #059669;
+        --chart-4: #9333ea;
+        --chart-5: #ea580c;
+        --chart-6: #db2777;
+      }
+    }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    * { box-sizing: border-box; }
+    .svg-canvas { cursor: grab; user-select: none; }
+    .svg-canvas:active { cursor: grabbing; }
+    .node-group { cursor: pointer; transition: opacity 0.15s ease; }
+    .edge-path { transition: opacity 0.15s ease, stroke-width 0.15s ease; }
+    .dimmed { opacity: 0.18; }
+    .highlighted-edge { opacity: 1 !important; stroke-width: 2.5 !important; }
+    .tab-btn[data-active="true"] {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .pill-btn[data-active="true"] {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    pre code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+    <!-- Header -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded-md text-xs font-mono bg-[var(--secondary)] text-[var(--secondary-foreground)]">metricflow / develop</span>
+            <span class="px-2 py-0.5 rounded-md text-xs font-mono border border-[var(--border)] text-[var(--muted-foreground)]">SqlOptimizationLevel.O5</span>
+            <span class="px-2 py-0.5 rounded-md text-xs font-mono border border-[var(--border)] text-[var(--muted-foreground)]">INPUT_ORDER</span>
+          </div>
+          <h1 class="text-base sm:text-lg font-semibold tracking-tight break-all">
+            test_10_explain_comprehensive_metric_query 拓扑图全链路分析
+          </h1>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            7 个指标 × 3 维分组（user__region, metric_time__day, user__vip_flag）× 时间范围（2024-01-01 ~ 01-07）× WHERE × Time Spine × ORDER BY &amp; LIMIT 20
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2 text-xs font-mono">
+          <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <div class="text-[var(--muted-foreground)]">ME Plan</div>
+            <div class="font-semibold text-[var(--foreground)]">8 节点 / 10 边</div>
+          </div>
+          <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <div class="text-[var(--muted-foreground)]">DataflowPlan</div>
+            <div class="font-semibold text-[var(--foreground)]">56 → 48 节点</div>
+          </div>
+          <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <div class="text-[var(--muted-foreground)]">CTE 公共分支</div>
+            <div class="font-semibold text-[var(--warning)]">4 个共享节点</div>
+          </div>
+          <div class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <div class="text-[var(--muted-foreground)]">SqlPlan (O5)</div>
+            <div class="font-semibold text-[var(--success)]">77 → 42 节点</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Primary Navigation Tabs -->
+      <nav class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pt-2 border-t border-[var(--border)]" id="main-tabs">
+        <button class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] transition" data-tab="overview" data-active="true">总览流水线</button>
+        <button class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] transition" data-tab="me">1. 指标依赖图 (ME Plan)</button>
+        <button class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] transition" data-tab="dfp">2. DataflowPlan 拓扑</button>
+        <button class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] transition" data-tab="sql">3. SQL 生成与优化拓扑</button>
+        <button class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] transition" data-tab="exec">4. ExecutionPlan &amp; SQL</button>
+      </nav>
+    </header>
+
+    <!-- TAB 1: OVERVIEW -->
+    <section id="panel-overview" class="space-y-4">
+      <!-- Pipeline Flow Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div onclick="switchTab('me')" class="cursor-pointer bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] rounded-xl p-4 space-y-2 transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">阶段 1</span>
+            <span class="text-xs font-mono text-[var(--muted-foreground)]">8 节点 / 10 边</span>
+          </div>
+          <h2 class="text-sm font-semibold">MetricEvaluationPlan（指标依赖 DAG）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            由 <code class="text-[var(--code-foreground)]">DepthFirstSearchMetricEvaluationPlanner</code> 构建。展开 <code class="text-[var(--code-foreground)]">signup_index → orders_per_signup → (order_lines, user_signups)</code> 依赖链，同时顶层查询 <code class="text-[var(--code-foreground)]">tpl_0</code> 也直接引用了其中 3 个中间/底层指标，形成典型的<strong>菱形共享依赖 DAG</strong>。
+          </p>
+        </div>
+
+        <div onclick="switchTab('dfp')" class="cursor-pointer bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] rounded-xl p-4 space-y-2 transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">阶段 2</span>
+            <span class="text-xs font-mono text-[var(--muted-foreground)]">56 → 48 节点</span>
+          </div>
+          <h2 class="text-sm font-semibold">DataflowPlan（数据流操作图 + 扫描合并）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            DFS 后序遍历 ME Plan 转换为 56 节点物理数据流图；随后 <code class="text-[var(--code-foreground)]">SourceScanOptimizer</code> 将顶层同源且同过滤的 <code class="text-[var(--code-foreground)]">gross_revenue + units_sold + order_lines</code> 三条分支合并为单一分支 <code class="text-[var(--code-foreground)]">cm_15</code>（56 → 48 节点，65 → 54 边）。
+          </p>
+        </div>
+
+        <div onclick="switchTab('dfp')" class="cursor-pointer bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] rounded-xl p-4 space-y-2 transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">阶段 3</span>
+            <span class="text-xs font-mono text-[var(--warning)]">4 个 CTE 节点</span>
+          </div>
+          <h2 class="text-sm font-semibold">CTE 公共分支分析（find_common_branches）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            在 O5 级别下，<code class="text-[var(--code-foreground)]">DataflowPlanAnalyzer.find_common_branches()</code> 识别出 4 个被多条路径共享的 DFP 节点：<code class="text-[var(--code-foreground)]">sma_10001</code>（order_detail）、<code class="text-[var(--code-foreground)]">sma_10002</code>（user）、<code class="text-[var(--code-foreground)]">cm_8</code>（user_signups）、<code class="text-[var(--code-foreground)]">cm_9</code>（orders_per_signup），用于打破 DAG 菱形复用。
+          </p>
+        </div>
+
+        <div onclick="switchTab('sql')" class="cursor-pointer bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] rounded-xl p-4 space-y-2 transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">阶段 4a</span>
+            <span class="text-xs font-mono text-[var(--muted-foreground)]">77 节点 / 980 列</span>
+          </div>
+          <h2 class="text-sm font-semibold">Raw SqlPlan（DataflowNodeToSqlCteVisitor）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            将 48 节点 DFP 转换为 <strong>77 节点、76 边的纯树结构</strong>：4 个共享分支被提取为根节点的 <code class="text-[var(--code-foreground)]">SqlCteNode</code>（cte_16~19），下游引用处替换为 <code class="text-[var(--code-foreground)]">SqlTableNode(xxx_cte)</code> 叶子节点，每个 DFP 算子对应一层 <code class="text-[var(--code-foreground)]">SqlSelectStatementNode</code>。
+          </p>
+        </div>
+
+        <div onclick="switchTab('sql')" class="cursor-pointer bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] rounded-xl p-4 space-y-2 transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">阶段 4b</span>
+            <span class="text-xs font-mono text-[var(--success)]">77 → 42 节点 / 980 → 108 列</span>
+          </div>
+          <h2 class="text-sm font-semibold">SQL 三级优化器流水线（O5）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            ① <code class="text-[var(--code-foreground)]">SqlColumnPrunerOptimizer</code>：总投影列 <strong>980 → 254 (-74%)</strong>；② <code class="text-[var(--code-foreground)]">SqlRewritingSubQueryReducer</code>：合并单源透传子查询，节点 <strong>77 → 42 (-45%)</strong>，列 254 → 108；③ <code class="text-[var(--code-foreground)]">SqlTableAliasSimplifier</code>：重命名别名为 <code class="text-[var(--code-foreground)]">subq_*</code>。
+          </p>
+        </div>
+
+        <div onclick="switchTab('exec')" class="cursor-pointer bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] rounded-xl p-4 space-y-2 transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">阶段 5</span>
+            <span class="text-xs font-mono text-[var(--muted-foreground)]">1 Task / 337 行 SQL</span>
+          </div>
+          <h2 class="text-sm font-semibold">ExecutionPlan &amp; PostgreSQL 渲染</h2>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            <code class="text-[var(--code-foreground)]">PostgresSQLSqlPlanRenderer</code> 遍历最终 42 节点 SqlPlan 树输出 337 行 SQL（4 个 WITH CTE + 主查询 5 路 FULL OUTER JOIN + ORDER BY + LIMIT 20），封装为单任务 <code class="text-[var(--code-foreground)]">SelectSqlQueryToDataTableTask</code>。
+          </p>
+        </div>
+      </div>
+
+      <!-- Quantitative Funnel Bar Chart -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-semibold">各阶段拓扑图规模演进对比</h3>
+          <span class="text-xs text-[var(--muted-foreground)]">点击任意阶段卡片可进入交互式 DAG 视图</span>
+        </div>
+        <div class="space-y-2.5 text-xs">
+          <div class="grid grid-cols-12 items-center gap-2">
+            <div class="col-span-4 sm:col-span-3 font-mono truncate">1. MetricEvaluationPlan</div>
+            <div class="col-span-6 sm:col-span-7 bg-[var(--content)] rounded-full h-5 overflow-hidden border border-[var(--border)]">
+              <div class="h-full rounded-full flex items-center px-2 text-xs font-mono" style="width: 12%; background: var(--chart-1); color: var(--primary-foreground);">8</div>
+            </div>
+            <div class="col-span-2 text-right font-mono text-[var(--muted-foreground)]">8 节点 / 10 边</div>
+          </div>
+          <div class="grid grid-cols-12 items-center gap-2">
+            <div class="col-span-4 sm:col-span-3 font-mono truncate">2a. DataflowPlan (Raw)</div>
+            <div class="col-span-6 sm:col-span-7 bg-[var(--content)] rounded-full h-5 overflow-hidden border border-[var(--border)]">
+              <div class="h-full rounded-full flex items-center px-2 text-xs font-mono" style="width: 73%; background: var(--chart-2); color: var(--primary-foreground);">56</div>
+            </div>
+            <div class="col-span-2 text-right font-mono text-[var(--muted-foreground)]">56 节点 / 65 边</div>
+          </div>
+          <div class="grid grid-cols-12 items-center gap-2">
+            <div class="col-span-4 sm:col-span-3 font-mono truncate">2b. DataflowPlan (SourceScan)</div>
+            <div class="col-span-6 sm:col-span-7 bg-[var(--content)] rounded-full h-5 overflow-hidden border border-[var(--border)]">
+              <div class="h-full rounded-full flex items-center px-2 text-xs font-mono" style="width: 62%; background: var(--chart-2); color: var(--primary-foreground);">48 (-14%)</div>
+            </div>
+            <div class="col-span-2 text-right font-mono text-[var(--muted-foreground)]">48 节点 / 54 边</div>
+          </div>
+          <div class="grid grid-cols-12 items-center gap-2">
+            <div class="col-span-4 sm:col-span-3 font-mono truncate">3a. Raw SqlPlan (CteVisitor)</div>
+            <div class="col-span-6 sm:col-span-7 bg-[var(--content)] rounded-full h-5 overflow-hidden border border-[var(--border)]">
+              <div class="h-full rounded-full flex items-center px-2 text-xs font-mono" style="width: 100%; background: var(--chart-4); color: var(--primary-foreground);">77 节点 · 980 列</div>
+            </div>
+            <div class="col-span-2 text-right font-mono text-[var(--muted-foreground)]">77 节点 / 76 边</div>
+          </div>
+          <div class="grid grid-cols-12 items-center gap-2">
+            <div class="col-span-4 sm:col-span-3 font-mono truncate">3b. ColumnPrunerOptimizer</div>
+            <div class="col-span-6 sm:col-span-7 bg-[var(--content)] rounded-full h-5 overflow-hidden border border-[var(--border)]">
+              <div class="h-full rounded-full flex items-center px-2 text-xs font-mono" style="width: 100%; background: var(--chart-5); color: var(--primary-foreground);">77 节点 · 254 列 (-74%)</div>
+            </div>
+            <div class="col-span-2 text-right font-mono text-[var(--muted-foreground)]">77 节点 / 76 边</div>
+          </div>
+          <div class="grid grid-cols-12 items-center gap-2">
+            <div class="col-span-4 sm:col-span-3 font-mono truncate">3c. SubQueryReducer + Alias</div>
+            <div class="col-span-6 sm:col-span-7 bg-[var(--content)] rounded-full h-5 overflow-hidden border border-[var(--border)]">
+              <div class="h-full rounded-full flex items-center px-2 text-xs font-mono" style="width: 55%; background: var(--chart-3); color: var(--primary-foreground);">42 节点 (-45%) · 108 列</div>
+            </div>
+            <div class="col-span-2 text-right font-mono text-[var(--muted-foreground)]">42 节点 / 41 边</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Key Architectural Observations -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-semibold">为什么 order_lines 在最终 SQL 中被聚合了两次？</h3>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            这是一个非常经典的源码现象：在 <code class="text-[var(--code-foreground)]">DataflowPlan</code> 优化阶段，<code class="text-[var(--code-foreground)]">SourceScanOptimizer</code> 只合并<strong>同一个 <code class="text-[var(--code-foreground)]">CombineAggregatedOutputsNode</code> 下的直接兄弟分支</strong>。
+            因此顶层 <code class="text-[var(--code-foreground)]">cao_3</code> 下的 <code class="text-[var(--code-foreground)]">gross_revenue</code>、<code class="text-[var(--code-foreground)]">units_sold</code> 与直接请求的 <code class="text-[var(--code-foreground)]">order_lines</code> 合并成了 <code class="text-[var(--code-foreground)]">cm_15</code>；
+            而 <code class="text-[var(--code-foreground)]">orders_per_signup</code>（<code class="text-[var(--code-foreground)]">cm_9</code>）内部有独立的 <code class="text-[var(--code-foreground)]">cao_2</code>，其中的 <code class="text-[var(--code-foreground)]">cm_7 (order_lines)</code> 不会被跨层级合并到 <code class="text-[var(--code-foreground)]">cm_15</code>，但它底层的 <code class="text-[var(--code-foreground)]">sma_10001</code> 通过 CTE (<code class="text-[var(--code-foreground)]">sma_10001_cte</code>) 实现了源表扫描复用！
+          </p>
+        </div>
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-semibold">DAG 如何变成 SQL 树？（从 DataflowPlan 到 SqlPlan）</h3>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            <code class="text-[var(--code-foreground)]">DataflowPlan</code> 是一个<strong>通用有向无环图（DAG）</strong>（48 节点、54 边，边数 &gt; 节点数-1），因为 <code class="text-[var(--code-foreground)]">sma_10001</code>（出度 3）、<code class="text-[var(--code-foreground)]">sma_10002</code>（出度 4）、<code class="text-[var(--code-foreground)]">cm_8</code>（出度 2）、<code class="text-[var(--code-foreground)]">cm_9</code>（出度 2）存在多路扇出。
+            SQL 语法本身只能表达树形嵌套子查询 + <code class="text-[var(--code-foreground)]">WITH</code> CTE 列表，因此 <code class="text-[var(--code-foreground)]">DataflowNodeToSqlCteVisitor</code> 将这 4 个多扇出节点提升为根节点的 <code class="text-[var(--code-foreground)]">SqlCteNode</code>，把每个引用边切断为 <code class="text-[var(--code-foreground)]">SqlTableNode</code> 叶子，使 <code class="text-[var(--code-foreground)]">SqlPlan</code> 严格成为一棵<strong>树</strong>（77 节点 76 边 → 42 节点 41 边）。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SHARED INTERACTIVE GRAPH WORKSPACE (Used by Tabs 2, 3, 4) -->
+    <section id="panel-graph" class="hidden space-y-3">
+      <!-- Graph Controls Bar -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2" id="graph-subcontrols"></div>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <input id="node-search" type="text" placeholder="搜索节点 ID / 类型 / 指标..." class="px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] placeholder-[var(--placeholder)] text-xs w-44 sm:w-52 focus:outline-none focus:border-[var(--primary)]" />
+          <button onclick="zoomBy(1.2)" class="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--content)]" title="放大">+</button>
+          <button onclick="zoomBy(0.83)" class="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--content)]" title="缩小">−</button>
+          <button onclick="fitView()" class="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--content)]">自适应</button>
+          <button onclick="clearSelection()" class="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--content)]">清除高亮</button>
+        </div>
+      </div>
+
+      <!-- Legend + Stats -->
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs" id="graph-legend"></div>
+
+      <!-- Main Canvas + Inspector -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <div class="lg:col-span-8 xl:col-span-9 bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden relative" style="height: 600px;">
+          <svg id="dag-svg" class="w-full h-full svg-canvas">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted-foreground)" />
+              </marker>
+              <marker id="arrow-hi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--primary)" />
+              </marker>
+              <marker id="arrow-cte" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warning)" />
+              </marker>
+            </defs>
+            <g id="viewport"></g>
+          </svg>
+          <div id="canvas-hint" class="absolute bottom-2 left-3 text-xs text-[var(--muted-foreground)] bg-[var(--card)]/90 px-2 py-1 rounded border border-[var(--border)] pointer-events-none">
+            滚轮缩放 · 拖拽画布 · 点击节点高亮上下游链路
+          </div>
+        </div>
+
+        <!-- Inspector Sidebar -->
+        <aside class="lg:col-span-4 xl:col-span-3 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3 overflow-y-auto" style="max-height: 600px;">
+          <div class="flex items-center justify-between border-b border-[var(--border)] pb-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">节点详情检查器</h3>
+            <span id="inspector-badge" class="text-xs font-mono text-[var(--muted-foreground)]">未选中</span>
+          </div>
+          <div id="inspector-body" class="space-y-3 text-xs">
+            <p class="text-[var(--muted-foreground)] leading-relaxed">
+              点击画布中的任意节点，查看它的：
+            </p>
+            <ul class="list-disc pl-4 space-y-1 text-[var(--muted-foreground)]">
+              <li>精确 <code class="text-[var(--code-foreground)]">node_id</code> 与节点类名</li>
+              <li>业务语义说明 / SQL 投影列 / Join 类型</li>
+              <li>直接上游父节点与下游子节点（可点击跳转）</li>
+              <li>是否被选为 CTE 公共分支</li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 5: EXECUTION PLAN & FINAL SQL -->
+    <section id="panel-exec" class="hidden space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <!-- Execution Plan Card -->
+        <div class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <h3 class="text-sm font-semibold">ExecutionPlan（执行计划 DAG）</h3>
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-2 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-semibold text-[var(--primary)]">SelectSqlQueryToDataTableTask</span>
+              <span class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] font-mono">1 Task</span>
+            </div>
+            <p class="text-[var(--muted-foreground)] leading-relaxed">
+              由于本查询是单输出 <code class="text-[var(--code-foreground)]">WriteToResultDataTableNode</code> 且全部中间复用均通过 SQL <code class="text-[var(--code-foreground)]">WITH</code> CTE 在单条 SQL 内完成，<code class="text-[var(--code-foreground)]">DataflowToExecutionPlanConverter</code> 只生成 <strong>1 个执行任务节点</strong>，无跨任务临时表物化依赖。
+            </p>
+            <div class="pt-2 border-t border-[var(--border)] space-y-1 font-mono">
+              <div>Renderer: <span class="text-[var(--foreground)]">PostgresSQLSqlPlanRenderer</span></div>
+              <div>SQL 行数: <span class="text-[var(--foreground)]">337 行</span></div>
+              <div>WITH CTE: <span class="text-[var(--warning)]">4 个 (sma_10001, sma_10002, cm_8, cm_9)</span></div>
+              <div>主查询 JOIN: <span class="text-[var(--foreground)]">5 路 FULL OUTER JOIN</span></div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="text-xs font-semibold text-[var(--muted-foreground)]">SQL 结构快速定位</div>
+            <button onclick="scrollToSql('WITH sma_10001_cte')" class="w-full text-left px-3 py-2 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] text-xs font-mono transition">
+              ① CTE 1: sma_10001_cte (order_detail 源表)
+            </button>
+            <button onclick="scrollToSql(', sma_10002_cte')" class="w-full text-left px-3 py-2 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] text-xs font-mono transition">
+              ② CTE 2: sma_10002_cte (user 源表)
+            </button>
+            <button onclick="scrollToSql(', cm_8_cte')" class="w-full text-left px-3 py-2 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] text-xs font-mono transition">
+              ③ CTE 3: cm_8_cte (user_signups 聚合)
+            </button>
+            <button onclick="scrollToSql(', cm_9_cte')" class="w-full text-left px-3 py-2 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] text-xs font-mono transition">
+              ④ CTE 4: cm_9_cte (orders_per_signup 比率)
+            </button>
+            <button onclick="scrollToSql('SELECT\n  COALESCE(subq_27.user__region')" class="w-full text-left px-3 py-2 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] text-xs font-mono transition">
+              ⑤ 主查询: 5 路 FULL OUTER JOIN (INPUT_ORDER)
+            </button>
+            <button onclick="scrollToSql('Join to Time Spine Dataset')" class="w-full text-left px-3 py-2 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] text-xs font-mono transition">
+              ⑥ 第 5 路: mf_time_spine LEFT JOIN + COALESCE(0)
+            </button>
+            <button onclick="scrollToSql('ORDER BY metric_time__day')" class="w-full text-left px-3 py-2 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] text-xs font-mono transition">
+              ⑦ 顶层 GROUP BY + ORDER BY + LIMIT 20
+            </button>
+          </div>
+        </div>
+
+        <!-- SQL Viewer -->
+        <div class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-xl flex flex-col overflow-hidden" style="max-height: 640px;">
+          <div class="px-4 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2">
+            <span class="text-xs font-mono font-semibold">最终渲染 PostgreSQL SQL（O5 优化后）</span>
+            <button onclick="copySql()" id="copy-sql-btn" class="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--content)] text-xs">复制 SQL</button>
+          </div>
+          <pre id="sql-code-box" class="p-4 text-xs overflow-auto flex-1 m-0 leading-relaxed text-[var(--code-foreground)] bg-[var(--content)]"><code id="sql-code"></code></pre>
+        </div>
+      </div>
+    </section>
+  </div>
+
+<script>
+// ============================================================================
+// 1. EXACT RUNTIME GRAPH DATA CAPTURED FROM test_10_explain_comprehensive_metric_query
+// ============================================================================
+
+const ME_GRAPH = {
+  direction: 'TB', // TopLevel at top -> dependencies below
+  nodes: [
+    { id: 'tpl_0', type: 'TopLevelQueryNode', label: 'TopLevelQueryNode', sub: '请求全部 7 个指标', category: 'output',
+      details: '顶层查询节点：请求 signup_index, orders_per_signup, gross_revenue, units_sold, order_lines, user_signups, calendar_order_lines；按 (user__region, metric_time__day, user__vip_flag) 分组。' },
+    { id: 'drv_1', type: 'DerivedMetricsQueryNode', label: 'signup_index', sub: 'derived: orders_per_signup * 100', category: 'derived',
+      details: '派生指标 (type: derived)，表达式: orders_per_signup * 100。对应 DFP 节点 cm_10。' },
+    { id: 'drv_0', type: 'DerivedMetricsQueryNode', label: 'orders_per_signup', sub: 'ratio: order_lines / user_signups', category: 'derived', shared: true,
+      details: '比率指标 (type: ratio)，numerator=order_lines, denominator=user_signups。被 tpl_0 与 drv_1 共享（入度=2），在 DFP 中对应 cm_9 并被提升为 cm_9_cte！' },
+    { id: 'smp_0', type: 'SimpleMetricsQueryNode', label: 'order_lines', sub: 'simple: SUM(1) @ order_detail', category: 'simple', shared: true,
+      details: '简单指标 (order_detail, SUM(1))。被 tpl_0 与 drv_0 共享（入度=2）。在 DFP 优化后，tpl_0 路径与 gross_revenue/units_sold 合并为 cm_15，drv_0 路径保留在 cm_7。' },
+    { id: 'smp_1', type: 'SimpleMetricsQueryNode', label: 'user_signups', sub: 'simple: SUM(1) @ user', category: 'simple', shared: true,
+      details: '简单指标 (user, SUM(1))。被 tpl_0 与 drv_0 共享（入度=2）。在 DFP 中对应 cm_8 并被提升为 cm_8_cte！' },
+    { id: 'smp_2', type: 'SimpleMetricsQueryNode', label: 'gross_revenue', sub: 'simple: SUM(line_amount) @ order_detail', category: 'simple',
+      details: '简单指标 (order_detail, SUM(line_amount))。经 SourceScanOptimizer 与 units_sold、order_lines 合并至 cm_15。' },
+    { id: 'smp_3', type: 'SimpleMetricsQueryNode', label: 'units_sold', sub: 'simple: SUM(quantity) @ order_detail', category: 'simple',
+      details: '简单指标 (order_detail, SUM(quantity))。经 SourceScanOptimizer 与 gross_revenue、order_lines 合并至 cm_15。' },
+    { id: 'smp_4', type: 'SimpleMetricsQueryNode', label: 'calendar_order_lines', sub: 'simple + time_spine + fill_nulls(0)', category: 'timespine',
+      details: '简单指标 (order_detail, SUM(1))，配置 join_to_timespine: true, fill_nulls_with: 0。因需连接时间脊 mf_time_spine，独立成 cm_13 分支。' }
+  ],
+  edges: [
+    { from: 'tpl_0', to: 'drv_1' },
+    { from: 'tpl_0', to: 'drv_0' },
+    { from: 'tpl_0', to: 'smp_2' },
+    { from: 'tpl_0', to: 'smp_3' },
+    { from: 'tpl_0', to: 'smp_0' },
+    { from: 'tpl_0', to: 'smp_1' },
+    { from: 'tpl_0', to: 'smp_4' },
+    { from: 'drv_1', to: 'drv_0' },
+    { from: 'drv_0', to: 'smp_0' },
+    { from: 'drv_0', to: 'smp_1' }
+  ]
+};
+
+const CTE_DFP_IDS = new Set(['sma_10001', 'sma_10002', 'cm_8', 'cm_9']);
+
+const DFP_AFTER = {
+  nodes: [
+    { id: 'rss_10001', type: 'ReadSqlSourceNode', desc: "Read From SemanticModelDataSet('order_detail')" },
+    { id: 'sma_10001', type: 'MetricTimeDimensionTransformNode', desc: "Metric Time Dimension 'ordered_on' [CTE]" },
+    { id: 'rss_10004', type: 'ReadSqlSourceNode', desc: "Read From SemanticModelDataSet('user')" },
+    { id: 'sma_10002', type: 'MetricTimeDimensionTransformNode', desc: "Metric Time Dimension 'registered_on' [CTE]" },
+    { id: 'rss_10000', type: 'ReadSqlSourceNode', desc: "Read From Time Spine 'mf_time_spine'" },
+    { id: 'as_0', type: 'AliasSpecsNode', desc: "Change Column Aliases (ds -> metric_time__day)" },
+    { id: 'pfe_14', type: 'SelectorNode', desc: "Select: ['metric_time__day']" },
+    { id: 'ctr_5', type: 'ConstrainTimeRangeNode', desc: "Time Range [2024-01-01, 2024-01-07]" },
+    { id: 'pfe_15', type: 'SelectorNode', desc: "Select: ['metric_time__day']" },
+    // Branch 1: order_lines inside orders_per_signup (cm_7)
+    { id: 'ctr_0', type: 'ConstrainTimeRangeNode', desc: "Time Range [2024-01-01, 2024-01-07]" },
+    { id: 'pfe_0', type: 'SelectorNode', desc: "Select: ['region', 'vip_flag', 'user']" },
+    { id: 'jso_0', type: 'JoinOnEntitiesNode', desc: "Join Standard Outputs (order_detail ⟕ user)" },
+    { id: 'pfe_1', type: 'SelectorNode', desc: "Select: ['__order_lines', user dims, day]" },
+    { id: 'wcc_0', type: 'WhereFilterNode', desc: "WHERE region IN ('east','west') AND vip" },
+    { id: 'pfe_2', type: 'SelectorNode', desc: "Select: ['__order_lines', user dims, day]" },
+    { id: 'am_0', type: 'AggregateSimpleMetricInputsNode', desc: "Aggregate SUM(__order_lines)" },
+    { id: 'cm_7', type: 'ComputeMetricsNode', desc: "Compute order_lines" },
+    // Branch 2: user_signups (cm_8 -> CTE)
+    { id: 'ctr_1', type: 'ConstrainTimeRangeNode', desc: "Time Range [2024-01-01, 2024-01-07]" },
+    { id: 'pfe_3', type: 'SelectorNode', desc: "Select: ['__user_signups', user dims, day]" },
+    { id: 'wcc_1', type: 'WhereFilterNode', desc: "WHERE region IN ('east','west') AND vip" },
+    { id: 'pfe_4', type: 'SelectorNode', desc: "Select: ['__user_signups', user dims, day]" },
+    { id: 'am_1', type: 'AggregateSimpleMetricInputsNode', desc: "Aggregate SUM(__user_signups)" },
+    { id: 'cm_8', type: 'ComputeMetricsNode', desc: "Compute user_signups [CTE]" },
+    // Derived: orders_per_signup (cm_9 -> CTE) & signup_index (cm_10)
+    { id: 'cao_2', type: 'CombineAggregatedOutputsNode', desc: "FULL OUTER JOIN (order_lines, user_signups)" },
+    { id: 'cm_9', type: 'ComputeMetricsNode', desc: "Compute orders_per_signup = order_lines / NULLIF(user_signups, 0) [CTE]" },
+    { id: 'cm_10', type: 'ComputeMetricsNode', desc: "Compute signup_index = orders_per_signup * 100" },
+    // Branch 3: Merged gross_revenue + units_sold + order_lines (cm_15)
+    { id: 'ctr_8', type: 'ConstrainTimeRangeNode', desc: "Time Range [2024-01-01, 2024-01-07]" },
+    { id: 'pfe_19', type: 'SelectorNode', desc: "Select: ['region', 'vip_flag', 'user']" },
+    { id: 'jso_5', type: 'JoinOnEntitiesNode', desc: "Join Standard Outputs (order_detail ⟕ user)" },
+    { id: 'pfe_20', type: 'SelectorNode', desc: "Select: ['__gross_revenue', '__units_sold', '__order_lines', ...]" },
+    { id: 'wcc_7', type: 'WhereFilterNode', desc: "WHERE region IN ('east','west') AND vip" },
+    { id: 'pfe_21', type: 'SelectorNode', desc: "Select: ['__gross_revenue', '__units_sold', '__order_lines', ...]" },
+    { id: 'am_6', type: 'AggregateSimpleMetricInputsNode', desc: "Aggregate 3 Metrics (Merged by SourceScanOptimizer)" },
+    { id: 'cm_15', type: 'ComputeMetricsNode', desc: "Compute gross_revenue, units_sold, order_lines" },
+    // Branch 4: calendar_order_lines + Time Spine (cm_13)
+    { id: 'ctr_4', type: 'ConstrainTimeRangeNode', desc: "Time Range [2024-01-01, 2024-01-07]" },
+    { id: 'pfe_11', type: 'SelectorNode', desc: "Select: ['region', 'vip_flag', 'user']" },
+    { id: 'jso_3', type: 'JoinOnEntitiesNode', desc: "Join Standard Outputs (order_detail ⟕ user)" },
+    { id: 'pfe_12', type: 'SelectorNode', desc: "Select: ['__calendar_order_lines', user dims, day]" },
+    { id: 'wcc_4', type: 'WhereFilterNode', desc: "WHERE region IN ('east','west') AND vip" },
+    { id: 'pfe_13', type: 'SelectorNode', desc: "Select: ['__calendar_order_lines', user dims, day]" },
+    { id: 'am_4', type: 'AggregateSimpleMetricInputsNode', desc: "Aggregate SUM(__calendar_order_lines)" },
+    { id: 'jts_0', type: 'JoinToTimeSpineNode', desc: "Join to Time Spine (mf_time_spine ⟕ am_4)" },
+    { id: 'ctr_6', type: 'ConstrainTimeRangeNode', desc: "Time Range [2024-01-01, 2024-01-07]" },
+    { id: 'wcc_5', type: 'WhereFilterNode', desc: "WHERE region IN ('east','west') AND vip" },
+    { id: 'cm_13', type: 'ComputeMetricsNode', desc: "Compute calendar_order_lines = COALESCE(..., 0)" },
+    // Top-level Combine + OrderByLimit + Write
+    { id: 'cao_3', type: 'CombineAggregatedOutputsNode', desc: "Combine 5 Branches (FULL OUTER JOIN)" },
+    { id: 'obl_1', type: 'OrderByLimitNode', desc: "ORDER BY metric_time__day, -gross_revenue, user__region LIMIT 20" },
+    { id: 'wrd_1', type: 'WriteToResultDataTableNode', desc: "Write to DataTable (Sink)" }
+  ],
+  edges: [
+    { from: 'rss_10001', to: 'sma_10001' }, { from: 'rss_10004', to: 'sma_10002' },
+    { from: 'rss_10000', to: 'as_0' }, { from: 'as_0', to: 'pfe_14' }, { from: 'pfe_14', to: 'ctr_5' }, { from: 'ctr_5', to: 'pfe_15' },
+    // cm_7
+    { from: 'sma_10001', to: 'ctr_0' }, { from: 'sma_10002', to: 'pfe_0' },
+    { from: 'ctr_0', to: 'jso_0' }, { from: 'pfe_0', to: 'jso_0' },
+    { from: 'jso_0', to: 'pfe_1' }, { from: 'pfe_1', to: 'wcc_0' }, { from: 'wcc_0', to: 'pfe_2' }, { from: 'pfe_2', to: 'am_0' }, { from: 'am_0', to: 'cm_7' },
+    // cm_8
+    { from: 'sma_10002', to: 'ctr_1' }, { from: 'ctr_1', to: 'pfe_3' }, { from: 'pfe_3', to: 'wcc_1' }, { from: 'wcc_1', to: 'pfe_4' }, { from: 'pfe_4', to: 'am_1' }, { from: 'am_1', to: 'cm_8' },
+    // cm_9, cm_10
+    { from: 'cm_7', to: 'cao_2' }, { from: 'cm_8', to: 'cao_2' }, { from: 'cao_2', to: 'cm_9' }, { from: 'cm_9', to: 'cm_10' },
+    // cm_15
+    { from: 'sma_10001', to: 'ctr_8' }, { from: 'sma_10002', to: 'pfe_19' },
+    { from: 'ctr_8', to: 'jso_5' }, { from: 'pfe_19', to: 'jso_5' },
+    { from: 'jso_5', to: 'pfe_20' }, { from: 'pfe_20', to: 'wcc_7' }, { from: 'wcc_7', to: 'pfe_21' }, { from: 'pfe_21', to: 'am_6' }, { from: 'am_6', to: 'cm_15' },
+    // cm_13
+    { from: 'sma_10001', to: 'ctr_4' }, { from: 'sma_10002', to: 'pfe_11' },
+    { from: 'ctr_4', to: 'jso_3' }, { from: 'pfe_11', to: 'jso_3' },
+    { from: 'jso_3', to: 'pfe_12' }, { from: 'pfe_12', to: 'wcc_4' }, { from: 'wcc_4', to: 'pfe_13' }, { from: 'pfe_13', to: 'am_4' },
+    { from: 'am_4', to: 'jts_0' }, { from: 'pfe_15', to: 'jts_0' },
+    { from: 'jts_0', to: 'ctr_6' }, { from: 'ctr_6', to: 'wcc_5' }, { from: 'wcc_5', to: 'cm_13' },
+    // top combine (5 branches!)
+    { from: 'cm_10', to: 'cao_3' }, { from: 'cm_9', to: 'cao_3' }, { from: 'cm_15', to: 'cao_3' }, { from: 'cm_8', to: 'cao_3' }, { from: 'cm_13', to: 'cao_3' },
+    { from: 'cao_3', to: 'obl_1' }, { from: 'obl_1', to: 'wrd_1' }
+  ]
+};
+
+// Before SourceScanOptimizer: gross_revenue (cm_11) and units_sold (cm_12) were separate branches + order_lines (cm_7) directly fed cao_1!
+const DFP_BEFORE = {
+  nodes: [
+    ...DFP_AFTER.nodes.filter(n => !['ctr_8','pfe_19','jso_5','pfe_20','wcc_7','pfe_21','am_6','cm_15','cao_3','obl_1','wrd_1'].includes(n.id)),
+    // gross_revenue branch (cm_11)
+    { id: 'ctr_2', type: 'ConstrainTimeRangeNode', desc: "Time Range (gross_revenue)" },
+    { id: 'pfe_5', type: 'SelectorNode', desc: "Select user dims" },
+    { id: 'jso_1', type: 'JoinOnEntitiesNode', desc: "Join (order_detail ⟕ user)" },
+    { id: 'pfe_6', type: 'SelectorNode', desc: "Select __gross_revenue" },
+    { id: 'wcc_2', type: 'WhereFilterNode', desc: "WHERE east/west & vip" },
+    { id: 'pfe_7', type: 'SelectorNode', desc: "Select __gross_revenue" },
+    { id: 'am_2', type: 'AggregateSimpleMetricInputsNode', desc: "Aggregate SUM(line_amount)" },
+    { id: 'cm_11', type: 'ComputeMetricsNode', desc: "Compute gross_revenue (未合并)" },
+    // units_sold branch (cm_12)
+    { id: 'ctr_3', type: 'ConstrainTimeRangeNode', desc: "Time Range (units_sold)" },
+    { id: 'pfe_8', type: 'SelectorNode', desc: "Select user dims" },
+    { id: 'jso_2', type: 'JoinOnEntitiesNode', desc: "Join (order_detail ⟕ user)" },
+    { id: 'pfe_9', type: 'SelectorNode', desc: "Select __units_sold" },
+    { id: 'wcc_3', type: 'WhereFilterNode', desc: "WHERE east/west & vip" },
+    { id: 'pfe_10', type: 'SelectorNode', desc: "Select __units_sold" },
+    { id: 'am_3', type: 'AggregateSimpleMetricInputsNode', desc: "Aggregate SUM(quantity)" },
+    { id: 'cm_12', type: 'ComputeMetricsNode', desc: "Compute units_sold (未合并)" },
+    // original top
+    { id: 'cao_1', type: 'CombineAggregatedOutputsNode', desc: "Combine 7 Branches (优化前: 未合并同源扫描)" },
+    { id: 'obl_0', type: 'OrderByLimitNode', desc: "ORDER BY ... LIMIT 20" },
+    { id: 'wrd_0', type: 'WriteToResultDataTableNode', desc: "Write to DataTable (Sink)" }
+  ],
+  edges: [
+    ...DFP_AFTER.edges.filter(e => !['ctr_8','pfe_19','jso_5','pfe_20','wcc_7','pfe_21','am_6','cm_15','cao_3','obl_1','wrd_1'].includes(e.from) && !['ctr_8','pfe_19','jso_5','pfe_20','wcc_7','pfe_21','am_6','cm_15','cao_3','obl_1','wrd_1'].includes(e.to)),
+    // gross_revenue
+    { from: 'sma_10001', to: 'ctr_2' }, { from: 'sma_10002', to: 'pfe_5' }, { from: 'ctr_2', to: 'jso_1' }, { from: 'pfe_5', to: 'jso_1' },
+    { from: 'jso_1', to: 'pfe_6' }, { from: 'pfe_6', to: 'wcc_2' }, { from: 'wcc_2', to: 'pfe_7' }, { from: 'pfe_7', to: 'am_2' }, { from: 'am_2', to: 'cm_11' },
+    // units_sold
+    { from: 'sma_10001', to: 'ctr_3' }, { from: 'sma_10002', to: 'pfe_8' }, { from: 'ctr_3', to: 'jso_2' }, { from: 'pfe_8', to: 'jso_2' },
+    { from: 'jso_2', to: 'pfe_9' }, { from: 'pfe_9', to: 'wcc_3' }, { from: 'wcc_3', to: 'pfe_10' }, { from: 'pfe_10', to: 'am_3' }, { from: 'am_3', to: 'cm_12' },
+    // 7 branches into cao_1
+    { from: 'cm_10', to: 'cao_1' }, { from: 'cm_9', to: 'cao_1' }, { from: 'cm_11', to: 'cao_1' }, { from: 'cm_12', to: 'cao_1' },
+    { from: 'cm_7', to: 'cao_1' }, { from: 'cm_8', to: 'cao_1' }, { from: 'cm_13', to: 'cao_1' },
+    { from: 'cao_1', to: 'obl_0' }, { from: 'obl_0', to: 'wrd_0' }
+  ]
+};
+
+// Final Optimized SqlPlan (Stage 3: After SqlTableAliasSimplifier — 42 nodes, 41 tree edges + 10 logical CTE ref edges)
+const SQL_FINAL = {
+  nodes: [
+    // Root
+    { id: 'ss_449', type: 'SqlSelectStatementNode', cols: 10, desc: "主查询: 5路 FULL OUTER JOIN + GROUP BY + ORDER BY + LIMIT 20", ctes: ['sma_10001_cte','sma_10002_cte','cm_8_cte','cm_9_cte'] },
+    // 4 CTEs
+    { id: 'cte_16', type: 'SqlCteNode', cols: 0, desc: "WITH sma_10001_cte AS (...)" },
+    { id: 'ss_428', type: 'SqlSelectStatementNode', cols: 6, desc: "order_detail + DATE_TRUNC('day', ordered_at)" },
+    { id: 'tfc_82', type: 'SqlTableNode', cols: 0, desc: "rendered_query_1.order_detail" },
+
+    { id: 'cte_17', type: 'SqlCteNode', cols: 0, desc: "WITH sma_10002_cte AS (...)" },
+    { id: 'ss_429', type: 'SqlSelectStatementNode', cols: 7, desc: "user + DATE_TRUNC('day', created_at)" },
+    { id: 'tfc_84', type: 'SqlTableNode', cols: 0, desc: "rendered_query_1.user" },
+
+    { id: 'cte_18', type: 'SqlCteNode', cols: 0, desc: "WITH cm_8_cte AS (...)" },
+    { id: 'ss_431', type: 'SqlSelectStatementNode', cols: 4, desc: "WHERE + GROUP BY + SUM(user_signups)" },
+    { id: 'ss_430', type: 'SqlSelectStatementNode', cols: 4, desc: "Read sma_10002_cte + Time Range" },
+    { id: 'tfc_86', type: 'SqlTableNode', cols: 0, desc: "Read from sma_10002_cte", cteRef: 'cte_17' },
+
+    { id: 'cte_19', type: 'SqlCteNode', cols: 0, desc: "WITH cm_9_cte AS (...)" },
+    { id: 'ss_436', type: 'SqlSelectStatementNode', cols: 4, desc: "orders_per_signup = order_lines / NULLIF(user_signups, 0)" },
+    { id: 'ss_435', type: 'SqlSelectStatementNode', cols: 5, desc: "FULL OUTER JOIN (order_lines, cm_8_cte)" },
+    { id: 'ss_434', type: 'SqlSelectStatementNode', cols: 4, desc: "WHERE + GROUP BY + SUM(order_lines)" },
+    { id: 'ss_433', type: 'SqlSelectStatementNode', cols: 4, desc: "LEFT OUTER JOIN (sma_10001 ⟕ sma_10002)" },
+    { id: 'ss_432', type: 'SqlSelectStatementNode', cols: 3, desc: "Read sma_10001_cte + Time Range" },
+    { id: 'tfc_83', type: 'SqlTableNode', cols: 0, desc: "Read from sma_10001_cte", cteRef: 'cte_16' },
+    { id: 'tfc_85', type: 'SqlTableNode', cols: 0, desc: "Read from sma_10002_cte", cteRef: 'cte_17' },
+    { id: 'tfc_87', type: 'SqlTableNode', cols: 0, desc: "Read from cm_8_cte", cteRef: 'cte_18' },
+
+    // Main branch 1: signup_index (subq_27)
+    { id: 'ss_427', type: 'SqlSelectStatementNode', cols: 4, desc: "subq_27: signup_index = orders_per_signup * 100" },
+    { id: 'ss_426', type: 'SqlSelectStatementNode', cols: 4, desc: "Read From CTE cm_9" },
+    { id: 'tfc_88', type: 'SqlTableNode', cols: 0, desc: "Read from cm_9_cte", cteRef: 'cte_19' },
+
+    // Main branch 2: orders_per_signup (subq_28)
+    { id: 'ss_437', type: 'SqlSelectStatementNode', cols: 4, desc: "subq_28: Read From CTE cm_9" },
+    { id: 'tfc_89', type: 'SqlTableNode', cols: 0, desc: "Read from cm_9_cte", cteRef: 'cte_19' },
+
+    // Main branch 3: gross_revenue + units_sold + order_lines (subq_38)
+    { id: 'ss_440', type: 'SqlSelectStatementNode', cols: 6, desc: "subq_38: WHERE + GROUP BY + SUM(3 metrics)" },
+    { id: 'ss_439', type: 'SqlSelectStatementNode', cols: 6, desc: "LEFT OUTER JOIN (sma_10001 ⟕ sma_10002)" },
+    { id: 'ss_438', type: 'SqlSelectStatementNode', cols: 5, desc: "Read sma_10001_cte + Time Range" },
+    { id: 'tfc_90', type: 'SqlTableNode', cols: 0, desc: "Read from sma_10001_cte", cteRef: 'cte_16' },
+    { id: 'tfc_91', type: 'SqlTableNode', cols: 0, desc: "Read from sma_10002_cte", cteRef: 'cte_17' },
+
+    // Main branch 4: user_signups (subq_39)
+    { id: 'ss_441', type: 'SqlSelectStatementNode', cols: 4, desc: "subq_39: Read From CTE cm_8" },
+    { id: 'tfc_92', type: 'SqlTableNode', cols: 0, desc: "Read from cm_8_cte", cteRef: 'cte_18' },
+
+    // Main branch 5: calendar_order_lines + time spine (subq_57)
+    { id: 'ss_448', type: 'SqlSelectStatementNode', cols: 4, desc: "subq_57: COALESCE(__calendar_order_lines, 0)" },
+    { id: 'ss_447', type: 'SqlSelectStatementNode', cols: 4, desc: "subq_56: Constrain Output with WHERE" },
+    { id: 'ss_446', type: 'SqlSelectStatementNode', cols: 4, desc: "subq_55: Join to Time Spine (mf_time_spine ⟕ subq_48)" },
+    { id: 'ss_442', type: 'SqlSelectStatementNode', cols: 1, desc: "subq_53: mf_time_spine + ds BETWEEN 01-01 AND 01-07" },
+    { id: 'tfc_95', type: 'SqlTableNode', cols: 0, desc: "rendered_query_1.mf_time_spine" },
+    { id: 'ss_445', type: 'SqlSelectStatementNode', cols: 4, desc: "subq_48: WHERE + GROUP BY + SUM(calendar_order_lines)" },
+    { id: 'ss_444', type: 'SqlSelectStatementNode', cols: 4, desc: "subq_45: LEFT OUTER JOIN (sma_10001 ⟕ sma_10002)" },
+    { id: 'ss_443', type: 'SqlSelectStatementNode', cols: 3, desc: "subq_41: Read sma_10001_cte + Time Range" },
+    { id: 'tfc_93', type: 'SqlTableNode', cols: 0, desc: "Read from sma_10001_cte", cteRef: 'cte_16' },
+    { id: 'tfc_94', type: 'SqlTableNode', cols: 0, desc: "Read from sma_10002_cte", cteRef: 'cte_17' }
+  ],
+  edges: [
+    // CTEs -> root
+    { from: 'tfc_82', to: 'ss_428' }, { from: 'ss_428', to: 'cte_16' }, { from: 'cte_16', to: 'ss_449' },
+    { from: 'tfc_84', to: 'ss_429' }, { from: 'ss_429', to: 'cte_17' }, { from: 'cte_17', to: 'ss_449' },
+    { from: 'tfc_86', to: 'ss_430' }, { from: 'ss_430', to: 'ss_431' }, { from: 'ss_431', to: 'cte_18' }, { from: 'cte_18', to: 'ss_449' },
+    { from: 'tfc_83', to: 'ss_432' }, { from: 'ss_432', to: 'ss_433' }, { from: 'tfc_85', to: 'ss_433' },
+    { from: 'ss_433', to: 'ss_434' }, { from: 'ss_434', to: 'ss_435' }, { from: 'tfc_87', to: 'ss_435' },
+    { from: 'ss_435', to: 'ss_436' }, { from: 'ss_436', to: 'cte_19' }, { from: 'cte_19', to: 'ss_449' },
+    // Main 5 branches -> root
+    { from: 'tfc_88', to: 'ss_426' }, { from: 'ss_426', to: 'ss_427' }, { from: 'ss_427', to: 'ss_449' },
+    { from: 'tfc_89', to: 'ss_437' }, { from: 'ss_437', to: 'ss_449' },
+    { from: 'tfc_90', to: 'ss_438' }, { from: 'ss_438', to: 'ss_439' }, { from: 'tfc_91', to: 'ss_439' }, { from: 'ss_439', to: 'ss_440' }, { from: 'ss_440', to: 'ss_449' },
+    { from: 'tfc_92', to: 'ss_441' }, { from: 'ss_441', to: 'ss_449' },
+    { from: 'tfc_95', to: 'ss_442' }, { from: 'ss_442', to: 'ss_446' },
+    { from: 'tfc_93', to: 'ss_443' }, { from: 'ss_443', to: 'ss_444' }, { from: 'tfc_94', to: 'ss_444' },
+    { from: 'ss_444', to: 'ss_445' }, { from: 'ss_445', to: 'ss_446' }, { from: 'ss_446', to: 'ss_447' }, { from: 'ss_447', to: 'ss_448' }, { from: 'ss_448', to: 'ss_449' }
+  ]
+};
+
+// SQL Optimization Stage Summaries (for Stage 0 -> 1 -> 2 -> 3 switcher)
+const SQL_STAGE_META = [
+  {
+    key: 'stage0',
+    title: 'Stage 0: Raw SqlPlan',
+    nodes: 77, edges: 76, cols: 980,
+    desc: 'DataflowNodeToSqlCteVisitor 逐算子翻译：每个 DFP 节点（SelectorNode / ConstrainTimeRangeNode / WhereFilterNode / AggregateNode / ComputeMetricsNode / OrderByLimitNode）各自包裹一层 SqlSelectStatementNode，共 77 节点、980 个未裁剪投影列。'
+  },
+  {
+    key: 'stage1',
+    title: 'Stage 1: ColumnPruner',
+    nodes: 77, edges: 76, cols: 254,
+    desc: 'SqlColumnPrunerOptimizer 自顶向下追踪列引用：拓扑节点数保持 77 不变，但把所有未被引用的维度/实体/时间粒度列裁剪掉，总投影列从 980 骤降至 254（-74%）。'
+  },
+  {
+    key: 'stage2',
+    title: 'Stage 2: SubQueryReducer',
+    nodes: 42, edges: 41, cols: 108,
+    desc: 'SqlRewritingSubQueryReducer 折叠单源透传子查询（例如 Selector + Where + Aggregate + Compute 合并为同一层 SELECT，OrderByLimit 合并到顶层 Combine），节点数从 77 压缩到 42（-45%），投影列进一步降至 108。'
+  },
+  {
+    key: 'stage3',
+    title: 'Stage 3: AliasSimplifier (最终)',
+    nodes: 42, edges: 41, cols: 108,
+    desc: 'SqlTableAliasSimplifier 将冗长内部别名重写为简洁递增别名（subq_8, subq_13, ..., subq_57），生成最终交给 PostgresSQLSqlPlanRenderer 的 42 节点 SQL 计划树。'
+  }
+];
+
+const FINAL_SQL_TEXT = `-- Combine Aggregated Outputs
+-- Order By ['metric_time__day', 'gross_revenue', 'user__region'] Limit 20
+-- Write to DataTable
+WITH sma_10001_cte AS (
+  -- Read Elements From Semantic Model 'order_detail'
+  -- Metric Time Dimension 'ordered_on'
+  SELECT
+    DATE_TRUNC('day', ordered_at) AS metric_time__day
+    , user_id AS user
+    , 1 AS __order_lines
+    , 1 AS __calendar_order_lines
+    , line_amount AS __gross_revenue
+    , quantity AS __units_sold
+  FROM rendered_query_1.order_detail order_detail_src_10000
+)
+
+, sma_10002_cte AS (
+  -- Read Elements From Semantic Model 'user'
+  -- Metric Time Dimension 'registered_on'
+  SELECT
+    DATE_TRUNC('day', created_at) AS metric_time__day
+    , user_id AS user
+    , region
+    , is_vip AS vip_flag
+    , region AS user__region
+    , is_vip AS user__vip_flag
+    , 1 AS __user_signups
+  FROM rendered_query_1.user user_src_10000
+)
+
+, cm_8_cte AS (
+  -- Constrain Output with WHERE
+  -- Select: ['__user_signups', 'user__region', 'user__vip_flag', 'metric_time__day']
+  -- Aggregate Inputs for Simple Metrics
+  -- Compute Metrics via Expressions
+  SELECT
+    metric_time__day
+    , user__region
+    , user__vip_flag
+    , SUM(user_signups) AS user_signups
+  FROM (
+    -- Read From CTE For node_id=sma_10002
+    -- Constrain Time Range to [2024-01-01T00:00:00, 2024-01-07T00:00:00]
+    SELECT
+      metric_time__day
+      , user__region
+      , user__vip_flag
+      , __user_signups AS user_signups
+    FROM sma_10002_cte
+    WHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'
+  ) subq_20
+  WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)
+  GROUP BY metric_time__day, user__region, user__vip_flag
+)
+
+, cm_9_cte AS (
+  -- Compute Metrics via Expressions
+  SELECT
+    metric_time__day
+    , user__region
+    , user__vip_flag
+    , CAST(order_lines AS DOUBLE PRECISION) / CAST(NULLIF(user_signups, 0) AS DOUBLE PRECISION) AS orders_per_signup
+  FROM (
+    -- Combine Aggregated Outputs
+    SELECT
+      COALESCE(subq_17.metric_time__day, cm_8_cte.metric_time__day) AS metric_time__day
+      , COALESCE(subq_17.user__region, cm_8_cte.user__region) AS user__region
+      , COALESCE(subq_17.user__vip_flag, cm_8_cte.user__vip_flag) AS user__vip_flag
+      , MAX(subq_17.order_lines) AS order_lines
+      , MAX(cm_8_cte.user_signups) AS user_signups
+    FROM (
+      -- Aggregate order_lines (sma_10001_cte LEFT JOIN sma_10002_cte)
+      SELECT
+        metric_time__day, user__region, user__vip_flag, SUM(order_lines) AS order_lines
+      FROM (
+        SELECT
+          subq_8.metric_time__day AS metric_time__day
+          , sma_10002_cte.region AS user__region
+          , sma_10002_cte.vip_flag AS user__vip_flag
+          , subq_8.__order_lines AS order_lines
+        FROM (
+          SELECT metric_time__day, sma_10001_cte.user, __order_lines
+          FROM sma_10001_cte
+          WHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'
+        ) subq_8
+        LEFT OUTER JOIN sma_10002_cte ON subq_8.user = sma_10002_cte.user
+      ) subq_13
+      WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)
+      GROUP BY metric_time__day, user__region, user__vip_flag
+    ) subq_17
+    FULL OUTER JOIN cm_8_cte
+    ON (subq_17.user__region = cm_8_cte.user__region)
+      AND (subq_17.user__vip_flag = cm_8_cte.user__vip_flag)
+      AND (subq_17.metric_time__day = cm_8_cte.metric_time__day)
+    GROUP BY
+      COALESCE(subq_17.metric_time__day, cm_8_cte.metric_time__day)
+      , COALESCE(subq_17.user__region, cm_8_cte.user__region)
+      , COALESCE(subq_17.user__vip_flag, cm_8_cte.user__vip_flag)
+  ) subq_24
+)
+
+SELECT
+  COALESCE(subq_27.user__region, subq_28.user__region, subq_38.user__region, subq_39.user__region, subq_57.user__region) AS user__region
+  , COALESCE(subq_27.metric_time__day, subq_28.metric_time__day, subq_38.metric_time__day, subq_39.metric_time__day, subq_57.metric_time__day) AS metric_time__day
+  , COALESCE(subq_27.user__vip_flag, subq_28.user__vip_flag, subq_38.user__vip_flag, subq_39.user__vip_flag, subq_57.user__vip_flag) AS user__vip_flag
+  , MAX(subq_27.signup_index) AS signup_index
+  , MAX(subq_28.orders_per_signup) AS orders_per_signup
+  , MAX(subq_38.gross_revenue) AS gross_revenue
+  , MAX(subq_38.units_sold) AS units_sold
+  , MAX(subq_38.order_lines) AS order_lines
+  , MAX(subq_39.user_signups) AS user_signups
+  , MAX(subq_57.calendar_order_lines) AS calendar_order_lines
+FROM (
+  -- Branch 1: signup_index (from cm_9_cte)
+  SELECT metric_time__day, user__region, user__vip_flag, orders_per_signup * 100 AS signup_index
+  FROM (SELECT metric_time__day, user__region, user__vip_flag, orders_per_signup FROM cm_9_cte) subq_26
+) subq_27
+FULL OUTER JOIN (
+  -- Branch 2: orders_per_signup (from cm_9_cte)
+  SELECT metric_time__day, user__region, user__vip_flag, orders_per_signup FROM cm_9_cte
+) subq_28
+ON ...
+FULL OUTER JOIN (
+  -- Branch 3: gross_revenue + units_sold + order_lines (merged by SourceScanOptimizer)
+  SELECT
+    metric_time__day, user__region, user__vip_flag
+    , SUM(gross_revenue) AS gross_revenue
+    , SUM(units_sold) AS units_sold
+    , SUM(order_lines) AS order_lines
+  FROM (
+    SELECT
+      subq_31.metric_time__day, sma_10002_cte.region AS user__region, sma_10002_cte.vip_flag AS user__vip_flag
+      , subq_31.__gross_revenue AS gross_revenue, subq_31.__units_sold AS units_sold, subq_31.__order_lines AS order_lines
+    FROM (
+      SELECT metric_time__day, sma_10001_cte.user, __gross_revenue, __units_sold, __order_lines
+      FROM sma_10001_cte
+      WHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'
+    ) subq_31
+    LEFT OUTER JOIN sma_10002_cte ON subq_31.user = sma_10002_cte.user
+  ) subq_35
+  WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)
+  GROUP BY metric_time__day, user__region, user__vip_flag
+) subq_38
+ON ...
+FULL OUTER JOIN (
+  -- Branch 4: user_signups (from cm_8_cte)
+  SELECT metric_time__day, user__region, user__vip_flag, user_signups FROM cm_8_cte
+) subq_39
+ON ...
+FULL OUTER JOIN (
+  -- Branch 5: calendar_order_lines (Join to Time Spine Dataset + COALESCE 0)
+  SELECT metric_time__day, user__region, user__vip_flag, COALESCE(__calendar_order_lines, 0) AS calendar_order_lines
+  FROM (
+    SELECT calendar_order_lines AS __calendar_order_lines, user__region, user__vip_flag, metric_time__day
+    FROM (
+      -- Join to Time Spine Dataset
+      SELECT subq_53.metric_time__day, subq_48.user__region, subq_48.user__vip_flag, subq_48.__calendar_order_lines AS calendar_order_lines
+      FROM (
+        SELECT ds AS metric_time__day
+        FROM rendered_query_1.mf_time_spine time_spine_src_10000
+        WHERE ds BETWEEN '2024-01-01' AND '2024-01-07'
+      ) subq_53
+      LEFT OUTER JOIN (
+        SELECT metric_time__day, user__region, user__vip_flag, SUM(calendar_order_lines) AS __calendar_order_lines
+        FROM (
+          SELECT subq_41.metric_time__day, sma_10002_cte.region AS user__region, sma_10002_cte.vip_flag AS user__vip_flag, subq_41.__calendar_order_lines AS calendar_order_lines
+          FROM (
+            SELECT metric_time__day, sma_10001_cte.user, __calendar_order_lines
+            FROM sma_10001_cte
+            WHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'
+          ) subq_41
+          LEFT OUTER JOIN sma_10002_cte ON subq_41.user = sma_10002_cte.user
+        ) subq_45
+        WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)
+        GROUP BY metric_time__day, user__region, user__vip_flag
+      ) subq_48
+      ON subq_53.metric_time__day = subq_48.metric_time__day
+      WHERE subq_53.metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'
+    ) subq_55
+    WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)
+  ) subq_56
+) subq_57
+ON ...
+GROUP BY
+  COALESCE(subq_27.metric_time__day, subq_28.metric_time__day, subq_38.metric_time__day, subq_39.metric_time__day, subq_57.metric_time__day)
+  , COALESCE(subq_27.user__region, subq_28.user__region, subq_38.user__region, subq_39.user__region, subq_57.user__region)
+  , COALESCE(subq_27.user__vip_flag, subq_28.user__vip_flag, subq_38.user__vip_flag, subq_39.user__vip_flag, subq_57.user__vip_flag)
+ORDER BY metric_time__day, gross_revenue DESC, user__region
+LIMIT 20`;
+
+// ============================================================================
+// 2. STATE & COLOR MAPPING
+// ============================================================================
+let currentTab = 'overview';
+let dfpMode = 'after'; // 'after' | 'before'
+let sqlStageIdx = 3;   // 0..3
+let showCteLogicalEdges = true;
+let selectedNodeId = null;
+let currentGraphData = null;
+
+// Pan / Zoom state
+let transform = { x: 40, y: 40, k: 1 };
+let isDragging = false;
+let dragStart = { x: 0, y: 0 };
+
+function getNodeColor(node, tab) {
+  if (tab === 'me') {
+    if (node.category === 'output') return 'var(--primary)';
+    if (node.category === 'derived') return 'var(--chart-4)';
+    if (node.category === 'timespine') return 'var(--chart-5)';
+    return 'var(--chart-2)';
+  }
+  const t = node.type || '';
+  if (t.includes('ReadSqlSource') || t === 'SqlTableNode') return 'var(--chart-1)';
+  if (t === 'SqlCteNode') return 'var(--warning)';
+  if (t.includes('MetricTimeDimension') || t.includes('ConstrainTime') || t.includes('WhereFilter') || t.includes('AliasSpecs')) return 'var(--chart-5)';
+  if (t.includes('Join')) return 'var(--chart-4)';
+  if (t.includes('Aggregate') || t.includes('ComputeMetrics')) return 'var(--chart-3)';
+  if (t.includes('Combine') || t.includes('OrderBy') || t.includes('WriteTo') || t === 'SqlSelectStatementNode') return 'var(--chart-2)';
+  return 'var(--muted-foreground)';
+}
+
+// ============================================================================
+// 3. LAYERED DAG LAYOUT ENGINE (Longest-path topological layering)
+// ============================================================================
+function layoutGraph(nodes, edges, direction = 'LR') {
+  const nodeMap = new Map(nodes.map(n => [n.id, n]));
+  const inDeg = new Map(nodes.map(n => [n.id, 0]));
+  const adj = new Map(nodes.map(n => [n.id, []]));
+  const rev = new Map(nodes.map(n => [n.id, []]));
+
+  for (const e of edges) {
+    if (!nodeMap.has(e.from) || !nodeMap.has(e.to)) continue;
+    adj.get(e.from).push(e.to);
+    rev.get(e.to).push(e.from);
+    inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
+  }
+
+  // Topological order (Kahn) + longest-path rank
+  const queue = [];
+  const rank = new Map();
+  for (const [id, deg] of inDeg.entries()) {
+    if (deg === 0) {
+      queue.push(id);
+      rank.set(id, 0);
+    }
+  }
+  const topo = [];
+  while (queue.length) {
+    const u = queue.shift();
+    topo.push(u);
+    const ru = rank.get(u) || 0;
+    for (const v of adj.get(u)) {
+      rank.set(v, Math.max(rank.get(v) || 0, ru + 1));
+      inDeg.set(v, inDeg.get(v) - 1);
+      if (inDeg.get(v) === 0) queue.push(v);
+    }
+  }
+  // Fallback for any unvisited
+  for (const n of nodes) {
+    if (!rank.has(n.id)) rank.set(n.id, 0);
+  }
+
+  // Group by rank
+  const layers = new Map();
+  for (const n of nodes) {
+    const r = rank.get(n.id);
+    if (!layers.has(r)) layers.set(r, []);
+    layers.get(r).push(n.id);
+  }
+
+  // Simple barycenter ordering across 2 passes to reduce crossings
+  const sortedRanks = [...layers.keys()].sort((a, b) => a - b);
+  const orderIdx = new Map();
+  for (const r of sortedRanks) {
+    layers.get(r).forEach((id, i) => orderIdx.set(id, i));
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (const r of sortedRanks) {
+      if (r === 0) continue;
+      const arr = layers.get(r);
+      arr.sort((a, b) => {
+        const pa = rev.get(a);
+        const pb = rev.get(b);
+        const avgA = pa.length ? pa.reduce((s, x) => s + (orderIdx.get(x) || 0), 0) / pa.length : 0;
+        const avgB = pb.length ? pb.reduce((s, x) => s + (orderIdx.get(x) || 0), 0) / pb.length : 0;
+        return avgA - avgB;
+      });
+      arr.forEach((id, i) => orderIdx.set(id, i));
+    }
+  }
+
+  const nodeW = direction === 'TB' ? 210 : 196;
+  const nodeH = direction === 'TB' ? 66 : 56;
+  const gapX = direction === 'TB' ? 36 : 56;
+  const gapY = direction === 'TB' ? 64 : 20;
+
+  const positions = new Map();
+  let maxX = 0, maxY = 0;
+
+  if (direction === 'TB') {
+    for (const r of sortedRanks) {
+      const arr = layers.get(r);
+      const totalW = arr.length * nodeW + (arr.length - 1) * gapX;
+      const startX = -totalW / 2;
+      arr.forEach((id, i) => {
+        const x = startX + i * (nodeW + gapX);
+        const y = r * (nodeH + gapY);
+        positions.set(id, { x, y, w: nodeW, h: nodeH });
+        maxX = Math.max(maxX, x + nodeW);
+        maxY = Math.max(maxY, y + nodeH);
+      });
+    }
+  } else {
+    for (const r of sortedRanks) {
+      const arr = layers.get(r);
+      const totalH = arr.length * nodeH + (arr.length - 1) * gapY;
+      const startY = -totalH / 2;
+      arr.forEach((id, i) => {
+        const x = r * (nodeW + gapX);
+        const y = startY + i * (nodeH + gapY);
+        positions.set(id, { x, y, w: nodeW, h: nodeH });
+        maxX = Math.max(maxX, x + nodeW);
+        maxY = Math.max(maxY, y + nodeH);
+      });
+    }
+  }
+
+  return { positions, adj, rev, nodeMap, nodeW, nodeH };
+}
+
+// ============================================================================
+// 4. SVG RENDERING & INTERACTION
+// ============================================================================
+function renderGraph(tab) {
+  selectedNodeId = null;
+  const subcontrols = document.getElementById('graph-subcontrols');
+  const legend = document.getElementById('graph-legend');
+
+  let nodes, edges, direction = 'LR', logicalEdges = [];
+
+  if (tab === 'me') {
+    direction = 'TB';
+    nodes = ME_GRAPH.nodes;
+    edges = ME_GRAPH.edges;
+    subcontrols.innerHTML = `
+      <span class="text-xs font-semibold">DepthFirstSearchMetricEvaluationPlanner</span>
+      <span class="text-xs text-[var(--muted-foreground)]">· 8 节点 / 10 依赖边（琥珀色虚线边框 = 入度为 2 的共享依赖节点）</span>
+    `;
+    legend.innerHTML = `
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--primary)"></i>TopLevelQueryNode</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-4)"></i>Derived / Ratio 指标</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-2)"></i>Simple 指标</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-5)"></i>Time Spine 指标</span>
+      </div>
+      <span class="font-mono text-[var(--muted-foreground)]">边方向: 使用者 → 依赖指标</span>
+    `;
+  } else if (tab === 'dfp') {
+    direction = 'LR';
+    const src = dfpMode === 'after' ? DFP_AFTER : DFP_BEFORE;
+    nodes = src.nodes;
+    edges = src.edges;
+    subcontrols.innerHTML = `
+      <button onclick="setDfpMode('after')" class="pill-btn px-2.5 py-1 rounded-lg text-xs border border-[var(--border)]" data-active="${dfpMode === 'after'}">优化后 (48 节点 / 54 边 · SourceScanOptimizer)</button>
+      <button onclick="setDfpMode('before')" class="pill-btn px-2.5 py-1 rounded-lg text-xs border border-[var(--border)]" data-active="${dfpMode === 'before'}">优化前 (56 节点 / 65 边 · 原始分支)</button>
+    `;
+    legend.innerHTML = `
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-1)"></i>ReadSqlSource</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-5)"></i>Time / Where / Alias</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-4)"></i>Join / TimeSpine</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-3)"></i>Aggregate / Compute</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-2)"></i>Combine / OrderBy / Sink</span>
+        <span class="flex items-center gap-1.5 font-semibold" style="color:var(--warning)">★ 金色边框 = 被选为 SQL CTE (4 个)</span>
+      </div>
+      <span class="font-mono text-[var(--muted-foreground)]">数据流向: 源表 → 输出表</span>
+    `;
+  } else if (tab === 'sql') {
+    direction = 'LR';
+    nodes = SQL_FINAL.nodes;
+    edges = SQL_FINAL.edges;
+    if (showCteLogicalEdges) {
+      logicalEdges = nodes.filter(n => n.cteRef).map(n => ({ from: n.cteRef, to: n.id, logical: true }));
+    }
+    const meta = SQL_STAGE_META[sqlStageIdx];
+    subcontrols.innerHTML = `
+      <div class="flex flex-wrap items-center gap-1.5">
+        ${SQL_STAGE_META.map((m, i) => `
+          <button onclick="setSqlStage(${i})" class="pill-btn px-2.5 py-1 rounded-lg text-xs border border-[var(--border)]" data-active="${sqlStageIdx === i}">
+            ${m.title} (${m.nodes}节点 · ${m.cols}列)
+          </button>
+        `).join('')}
+        <label class="flex items-center gap-1.5 text-xs ml-2 cursor-pointer select-none">
+          <input type="checkbox" ${showCteLogicalEdges ? 'checked' : ''} onchange="toggleCteEdges(this.checked)" class="accent-[var(--warning)]" />
+          <span style="color:var(--warning)">显示 CTE 逻辑引用虚线</span>
+        </label>
+      </div>
+    `;
+    legend.innerHTML = `
+      <div class="w-full p-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+        <strong class="text-[var(--foreground)]">${meta.title}</strong>：${meta.desc}
+      </div>
+      <div class="flex flex-wrap items-center gap-3 pt-1">
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-1)"></i>SqlTableNode (表/CTE引用)</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-2)"></i>SqlSelectStatementNode</span>
+        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--warning)"></i>SqlCteNode (WITH 定义)</span>
+        <span class="flex items-center gap-1.5" style="color:var(--warning)">--- 橙色虚线: CTE 逻辑依赖（打破 DAG 的关键）</span>
+      </div>
+    `;
+  }
+
+  const layout = layoutGraph(nodes, edges, direction);
+  currentGraphData = { tab, nodes, edges, logicalEdges, direction, ...layout };
+
+  const vp = document.getElementById('viewport');
+  vp.innerHTML = '';
+
+  // 1. Render Edges
+  const edgeGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  edgeGroup.setAttribute('id', 'edges-layer');
+
+  const allEdges = [...edges, ...logicalEdges];
+  for (const e of allEdges) {
+    const p1 = layout.positions.get(e.from);
+    const p2 = layout.positions.get(e.to);
+    if (!p1 || !p2) continue;
+
+    let x1, y1, x2, y2, d;
+    if (direction === 'TB') {
+      x1 = p1.x + p1.w / 2; y1 = p1.y + p1.h;
+      x2 = p2.x + p2.w / 2; y2 = p2.y;
+      const my = (y1 + y2) / 2;
+      d = `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
+    } else {
+      x1 = p1.x + p1.w; y1 = p1.y + p1.h / 2;
+      x2 = p2.x; y2 = p2.y + p2.h / 2;
+      if (e.logical) {
+        // Curved arc for logical CTE ref
+        const cx = (x1 + x2) / 2;
+        const cy = Math.min(y1, y2) - 90;
+        d = `M ${x1} ${y1} Q ${cx} ${cy}, ${x2} ${y2}`;
+      } else {
+        const mx = (x1 + x2) / 2;
+        d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+      }
+    }
+
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('class', 'edge-path');
+    path.setAttribute('data-from', e.from);
+    path.setAttribute('data-to', e.to);
+    if (e.logical) {
+      path.setAttribute('stroke', 'var(--warning)');
+      path.setAttribute('stroke-width', '1.4');
+      path.setAttribute('stroke-dasharray', '5,4');
+      path.setAttribute('opacity', '0.65');
+      path.setAttribute('marker-end', 'url(#arrow-cte)');
+    } else {
+      path.setAttribute('stroke', 'var(--muted-foreground)');
+      path.setAttribute('stroke-width', '1.5');
+      path.setAttribute('opacity', '0.55');
+      path.setAttribute('marker-end', 'url(#arrow)');
+    }
+    edgeGroup.appendChild(path);
+  }
+  vp.appendChild(edgeGroup);
+
+  // 2. Render Nodes
+  const nodeGroupLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  nodeGroupLayer.setAttribute('id', 'nodes-layer');
+
+  for (const n of nodes) {
+    const pos = layout.positions.get(n.id);
+    if (!pos) continue;
+    const color = getNodeColor(n, tab);
+    const isCte = (tab === 'dfp' && CTE_DFP_IDS.has(n.id)) || n.type === 'SqlCteNode' || n.shared;
+
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.setAttribute('class', 'node-group');
+    g.setAttribute('data-id', n.id);
+    g.setAttribute('transform', `translate(${pos.x}, ${pos.y})`);
+    g.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      selectNode(n.id);
+    });
+
+    // Card background
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('width', pos.w);
+    rect.setAttribute('height', pos.h);
+    rect.setAttribute('rx', '8');
+    rect.setAttribute('fill', 'var(--content)');
+    rect.setAttribute('stroke', isCte ? 'var(--warning)' : 'var(--border)');
+    rect.setAttribute('stroke-width', isCte ? '2.2' : '1.2');
+    if (n.shared) rect.setAttribute('stroke-dasharray', '5,3');
+    g.appendChild(rect);
+
+    // Left accent bar
+    const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bar.setAttribute('x', '0');
+    bar.setAttribute('y', '0');
+    bar.setAttribute('width', '5');
+    bar.setAttribute('height', pos.h);
+    bar.setAttribute('rx', '2');
+    bar.setAttribute('fill', color);
+    g.appendChild(bar);
+
+    // Title text (node_id + short type or label)
+    const t1 = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    t1.setAttribute('x', '12');
+    t1.setAttribute('y', '20');
+    t1.setAttribute('font-size', '12');
+    t1.setAttribute('font-weight', '600');
+    t1.setAttribute('fill', 'var(--foreground)');
+    t1.setAttribute('font-family', 'ui-monospace, monospace');
+    const titleStr = tab === 'me' ? `${n.id} · ${n.label}` : `${n.id}${n.cols ? ` (${n.cols}列)` : ''}`;
+    t1.textContent = titleStr.length > 24 ? titleStr.slice(0, 23) + '…' : titleStr;
+    g.appendChild(t1);
+
+    // Subtitle text
+    const t2 = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    t2.setAttribute('x', '12');
+    t2.setAttribute('y', '39');
+    t2.setAttribute('font-size', '11.5');
+    t2.setAttribute('fill', 'var(--muted-foreground)');
+    const subStr = tab === 'me' ? n.sub : (n.desc || n.type);
+    t2.textContent = subStr.length > 26 ? subStr.slice(0, 25) + '…' : subStr;
+    g.appendChild(t2);
+
+    // CTE / Shared badge
+    if (isCte) {
+      const badge = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      badge.setAttribute('x', pos.w - 8);
+      badge.setAttribute('y', '16');
+      badge.setAttribute('text-anchor', 'end');
+      badge.setAttribute('font-size', '10.5');
+      badge.setAttribute('font-weight', '700');
+      badge.setAttribute('fill', 'var(--warning)');
+      badge.textContent = tab === 'me' ? '★共享' : '★CTE';
+      g.appendChild(badge);
+    }
+
+    nodeGroupLayer.appendChild(g);
+  }
+  vp.appendChild(nodeGroupLayer);
+
+  fitView();
+  resetInspector();
+}
+
+function selectNode(nodeId) {
+  selectedNodeId = nodeId;
+  const { adj, rev, nodeMap, tab } = currentGraphData;
+
+  // BFS ancestors and descendants
+  const related = new Set([nodeId]);
+  const q1 = [nodeId];
+  while (q1.length) {
+    const u = q1.shift();
+    for (const p of (rev.get(u) || [])) {
+      if (!related.has(p)) { related.add(p); q1.push(p); }
+    }
+  }
+  const q2 = [nodeId];
+  while (q2.length) {
+    const u = q2.shift();
+    for (const c of (adj.get(u) || [])) {
+      if (!related.has(c)) { related.add(c); q2.push(c); }
+    }
+  }
+
+  document.querySelectorAll('#nodes-layer .node-group').forEach(el => {
+    const id = el.getAttribute('data-id');
+    el.classList.toggle('dimmed', !related.has(id));
+  });
+  document.querySelectorAll('#edges-layer .edge-path').forEach(el => {
+    const f = el.getAttribute('data-from');
+    const t = el.getAttribute('data-to');
+    const hit = related.has(f) && related.has(t);
+    el.classList.toggle('dimmed', !hit);
+    el.classList.toggle('highlighted-edge', hit);
+  });
+
+  // Update Inspector
+  const node = nodeMap.get(nodeId);
+  const parents = rev.get(nodeId) || [];
+  const children = adj.get(nodeId) || [];
+  document.getElementById('inspector-badge').textContent = node.id;
+
+  const isCte = (tab === 'dfp' && CTE_DFP_IDS.has(node.id)) || node.type === 'SqlCteNode';
+  const body = document.getElementById('inspector-body');
+  body.innerHTML = `
+    <div class="space-y-1">
+      <div class="text-[var(--muted-foreground)]">节点类型</div>
+      <div class="font-mono font-semibold text-[var(--primary)] break-all">${node.type}</div>
+    </div>
+    <div class="space-y-1">
+      <div class="text-[var(--muted-foreground)]">说明 / 表达式</div>
+      <div class="p-2.5 rounded-lg bg-[var(--content)] border border-[var(--border)] leading-relaxed break-words">
+        ${node.details || node.desc || node.sub || '—'}
+      </div>
+    </div>
+    ${isCte ? `<div class="p-2 rounded-lg border text-xs font-medium" style="border-color:var(--warning); color:var(--warning)">★ 该节点在 O5 优化下被识别为公共分支，提升为 SQL CTE</div>` : ''}
+    ${node.cols !== undefined ? `<div class="flex justify-between py-1 border-b border-[var(--border)]"><span class="text-[var(--muted-foreground)]">SELECT 投影列数</span><span class="font-mono font-semibold">${node.cols}</span></div>` : ''}
+    ${node.ctes ? `<div class="space-y-1"><div class="text-[var(--muted-foreground)]">挂载的 WITH CTEs</div><div class="flex flex-wrap gap-1">${node.ctes.map(c => `<span class="px-1.5 py-0.5 rounded bg-[var(--content)] border border-[var(--border)] font-mono">${c}</span>`).join('')}</div></div>` : ''}
+    <div class="space-y-1.5 pt-1">
+      <div class="text-[var(--muted-foreground)]">上游输入 (${parents.length})</div>
+      <div class="flex flex-wrap gap-1">
+        ${parents.length ? parents.map(p => `<button onclick="selectNode('${p}')" class="px-2 py-0.5 rounded border border-[var(--border)] hover:border-[var(--primary)] font-mono">${p}</button>`).join('') : '<span class="text-[var(--muted-foreground)]">无（源头节点）</span>'}
+      </div>
+    </div>
+    <div class="space-y-1.5">
+      <div class="text-[var(--muted-foreground)]">下游输出 (${children.length})</div>
+      <div class="flex flex-wrap gap-1">
+        ${children.length ? children.map(c => `<button onclick="selectNode('${c}')" class="px-2 py-0.5 rounded border border-[var(--border)] hover:border-[var(--primary)] font-mono">${c}</button>`).join('') : '<span class="text-[var(--muted-foreground)]">无（终点节点）</span>'}
+      </div>
+    </div>
+  `;
+}
+
+function clearSelection() {
+  selectedNodeId = null;
+  document.querySelectorAll('.dimmed').forEach(el => el.classList.remove('dimmed'));
+  document.querySelectorAll('.highlighted-edge').forEach(el => el.classList.remove('highlighted-edge'));
+  resetInspector();
+}
+
+function resetInspector() {
+  document.getElementById('inspector-badge').textContent = '未选中';
+  document.getElementById('inspector-body').innerHTML = `
+    <p class="text-[var(--muted-foreground)] leading-relaxed">
+      点击画布中的任意节点，查看其精确 <code class="text-[var(--code-foreground)]">node_id</code>、算子类型、上下游链路与 CTE 复用状态。
+    </p>
+  `;
+}
+
+// ============================================================================
+// 5. PAN / ZOOM / FIT / SEARCH
+// ============================================================================
+function applyTransform() {
+  document.getElementById('viewport').setAttribute('transform', `translate(${transform.x}, ${transform.y}) scale(${transform.k})`);
+}
+
+function fitView() {
+  const svg = document.getElementById('dag-svg');
+  const vp = document.getElementById('viewport');
+  const bbox = vp.getBBox();
+  if (!bbox.width || !bbox.height) return;
+  const w = svg.clientWidth || 800;
+  const h = svg.clientHeight || 560;
+  const pad = 36;
+  const scale = Math.min((w - pad * 2) / bbox.width, (h - pad * 2) / bbox.height, 1.15);
+  transform.k = Math.max(scale, 0.25);
+  transform.x = (w - bbox.width * transform.k) / 2 - bbox.x * transform.k;
+  transform.y = (h - bbox.height * transform.k) / 2 - bbox.y * transform.k;
+  applyTransform();
+}
+
+function zoomBy(factor) {
+  const svg = document.getElementById('dag-svg');
+  const cx = (svg.clientWidth || 800) / 2;
+  const cy = (svg.clientHeight || 560) / 2;
+  const newK = Math.min(Math.max(transform.k * factor, 0.2), 2.5);
+  transform.x = cx - (cx - transform.x) * (newK / transform.k);
+  transform.y = cy - (cy - transform.y) * (newK / transform.k);
+  transform.k = newK;
+  applyTransform();
+}
+
+const svgEl = document.getElementById('dag-svg');
+svgEl.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const rect = svgEl.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  const newK = Math.min(Math.max(transform.k * factor, 0.2), 2.5);
+  transform.x = mx - (mx - transform.x) * (newK / transform.k);
+  transform.y = my - (my - transform.y) * (newK / transform.k);
+  transform.k = newK;
+  applyTransform();
+}, { passive: false });
+
+svgEl.addEventListener('mousedown', (e) => {
+  isDragging = true;
+  dragStart = { x: e.clientX - transform.x, y: e.clientY - transform.y };
+});
+window.addEventListener('mousemove', (e) => {
+  if (!isDragging) return;
+  transform.x = e.clientX - dragStart.x;
+  transform.y = e.clientY - dragStart.y;
+  applyTransform();
+});
+window.addEventListener('mouseup', () => { isDragging = false; });
+svgEl.addEventListener('click', () => { if (selectedNodeId) clearSelection(); });
+
+document.getElementById('node-search').addEventListener('input', (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  if (!q || !currentGraphData) { clearSelection(); return; }
+  const matched = new Set();
+  for (const n of currentGraphData.nodes) {
+    const txt = `${n.id} ${n.type} ${n.label || ''} ${n.desc || ''} ${n.sub || ''}`.toLowerCase();
+    if (txt.includes(q)) matched.add(n.id);
+  }
+  document.querySelectorAll('#nodes-layer .node-group').forEach(el => {
+    el.classList.toggle('dimmed', !matched.has(el.getAttribute('data-id')));
+  });
+  document.querySelectorAll('#edges-layer .edge-path').forEach(el => {
+    el.classList.add('dimmed');
+  });
+});
+
+// ============================================================================
+// 6. TAB & CONTROL HANDLERS
+// ============================================================================
+function switchTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('#main-tabs .tab-btn').forEach(b => {
+    b.setAttribute('data-active', b.getAttribute('data-tab') === tab);
+  });
+  document.getElementById('panel-overview').classList.toggle('hidden', tab !== 'overview');
+  document.getElementById('panel-graph').classList.toggle('hidden', !['me', 'dfp', 'sql'].includes(tab));
+  document.getElementById('panel-exec').classList.toggle('hidden', tab !== 'exec');
+  document.getElementById('node-search').value = '';
+
+  if (['me', 'dfp', 'sql'].includes(tab)) {
+    renderGraph(tab);
+  }
+}
+
+document.querySelectorAll('#main-tabs .tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+});
+
+function setDfpMode(mode) { dfpMode = mode; renderGraph('dfp'); }
+function setSqlStage(idx) { sqlStageIdx = idx; renderGraph('sql'); }
+function toggleCteEdges(val) { showCteLogicalEdges = val; renderGraph('sql'); }
+
+// SQL Tab helpers
+document.getElementById('sql-code').textContent = FINAL_SQL_TEXT;
+function scrollToSql(marker) {
+  const box = document.getElementById('sql-code-box');
+  const idx = FINAL_SQL_TEXT.indexOf(marker);
+  if (idx < 0) return;
+  const lineNum = FINAL_SQL_TEXT.slice(0, idx).split('\n').length;
+  box.scrollTo({ top: Math.max(0, (lineNum - 3) * 19), behavior: 'smooth' });
+}
+function copySql() {
+  navigator.clipboard.writeText(FINAL_SQL_TEXT).then(() => {
+    const btn = document.getElementById('copy-sql-btn');
+    btn.textContent = '已复制 ✓';
+    setTimeout(() => { btn.textContent = '复制 SQL'; }, 1500);
+  });
+}
+</script>
+</body>
+</html>
