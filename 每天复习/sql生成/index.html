@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>从指标拓扑到 SQL · MetricFlow 源码复习</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 34'%3E%3Cpath d='M6 6v22M6 6c0 13 20 7 20 22' fill='none' stroke='%23104d46' stroke-width='2.5'/%3E%3Ccircle cx='6' cy='6' r='5' fill='%23104d46'/%3E%3Ccircle cx='6' cy='28' r='5' fill='%23104d46'/%3E%3Ccircle cx='26' cy='28' r='5' fill='%23bd4a1e'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./lesson.css">
+  <script defer src="./case10-data.js"></script>
+  <script defer src="./branch-lessons.js"></script>
+  <script defer src="./lesson.js"></script>
+  <script defer src="./scan-lesson.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap mast">
+      <a class="brand" href="#top">
+        <svg width="32" height="34" viewBox="0 0 32 34" fill="none" aria-hidden="true">
+          <path d="M6 6v22M6 6c0 13 20 7 20 22" stroke="currentColor" stroke-width="2.5"/>
+          <circle cx="6" cy="6" r="5" fill="currentColor"/><circle cx="6" cy="28" r="5" fill="currentColor"/>
+          <circle cx="26" cy="28" r="5" fill="#bd4a1e"/>
+        </svg>
+        MetricFlow <span>源码复习</span>
+      </a>
+      <nav aria-label="学习目录">
+        <a href="#walk">指标拓扑</a><a href="#nodes">节点处理</a><a href="#branch">分支详解</a><a href="#plan">数据流全图</a><a href="#optimize">数据流优化</a><a href="#sql">最终 SQL</a>
+      </nav>
+      <a class="file-link" href="./README.md" target="_blank" rel="noopener">学习笔记
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>
+      </a>
+    </div>
+  </header>
+  <main class="wrap" id="top">
+    <noscript>交互图需要启用 JavaScript。也可以直接阅读 <a href="README.md">README.md</a> 和 <a href="case-10.sql">case-10.sql</a>。</noscript>
+    <div class="intro">
+      <div>
+        <h1>从指标拓扑到 <em>SQL</em></h1>
+        <p>从上到下读 case 10。选中指标，再切换到数据流骨架，查看它如何连接上下游。</p>
+      </div>
+      <button id="show-request" aria-expanded="false" aria-controls="request">查看单测请求
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg>
+      </button>
+    </div>
+    <div class="request" id="request" hidden>
+      <article>
+        <h2>先把查询读成一句话</h2>
+        <p>取 2024 年 1 月 1 日至 7 日、地区为 east 或 west 的 VIP 用户，按地区、天、VIP 标记汇总。先按日期升序，再按收入降序、地区升序，最终取 20 行。</p>
+        <p><code>explain()</code> 调用查询解析器，把名称、时间、过滤和排序转为 <code>MetricFlowQuerySpec</code>。Builder 把两条查询过滤带入指标规格，日期约束进入下推状态。<code>INPUT_ORDER</code> 控制输出列序。</p>
+        <p>这个单测检查计划生成的 PostgreSQL SQL 文本和解析后的结构，不查询业务数据。</p>
+        <a href="../../vendor/metricflow/custom_tests/rendered_query_1/test_rendered_query_1.py#L256" target="_blank" rel="noopener">test_10_explain_comprehensive_metric_query · L256</a>
+      </article>
+      <pre class="dark"><code>metric_names = (
+    "signup_index", "orders_per_signup", "gross_revenue",
+    "units_sold", "order_lines", "user_signups", "calendar_order_lines",
+)
+group_by_names = ("user__region", "metric_time__day", "user__vip_flag")
+result = it_helpers.mf_engine.explain(
+    MetricFlowQueryRequest.create(
+        metric_names=metric_names, group_by_names=group_by_names,
+        time_constraint_start=datetime(2024, 1, 1),
+        time_constraint_end=datetime(2024, 1, 7),
+        where_constraints=[
+            "{{ Dimension('user__region') }} IN ('east', 'west')",
+            "{{ Dimension('user__vip_flag') }}",
+        ],
+        order_by_names=["metric_time__day", "-gross_revenue", "user__region"],
+        limit=20, output_column_order_mode=OutputColumnOrderMode.INPUT_ORDER,
+        sql_optimization_level=SqlOptimizationLevel.O5,
+    )
+)</code></pre>
+    </div>
+
+    <section id="walk" aria-label="对照指标依赖与数据流">
+      <div class="phase">
+        <div class="choices" role="group" aria-label="拓扑视图">
+          <button data-view="metric" aria-pressed="true">指标依赖图</button>
+          <button data-view="flow" aria-pressed="false">数据流骨架</button>
+        </div>
+        <div class="graph-links"><span class="phase-hint" id="phase-hint"></span>
+          <a id="open-chart" target="_blank" rel="noopener" href="./diagrams/01-metric-dag.png">查看大图</a>
+        </div>
+      </div>
+      <div class="walk-body">
+        <div class="workspace">
+          <div class="figure-head">
+            <h2 id="graph-title"></h2>
+            <div class="legend" id="legend"></div>
+          </div>
+          <div class="metric-graph" id="metric-graph" role="group" aria-label="点击节点查看处理思路"></div>
+          <div class="figure-foot" id="figure-foot"></div>
+        </div>
+        <article class="inspector" id="inspector" aria-live="polite"></article>
+      </div>
+      <div class="formation">
+        <div class="lenses" role="group" aria-label="按照连边原因高亮">
+          <strong>这些边从哪来？</strong>
+          <button data-lens="all" aria-pressed="true">全部关系</button>
+          <button data-lens="request" aria-pressed="false">报表请求</button>
+          <button data-lens="formula" aria-pressed="false">指标公式</button>
+          <button data-lens="shared" aria-pressed="false">共享结果</button>
+          <button data-lens="near" aria-pressed="false">当前节点</button>
+        </div>
+        <p id="formation-text" aria-live="polite"></p>
+      </div>
+      <details class="answer" id="code">
+        <summary id="code-title"></summary>
+        <div id="code-content"></div>
+      </details>
+    </section>
+
+    <section id="nodes" class="chapter">
+      <div class="chapterhead"><h2>八个节点，各自做什么？</h2></div>
+      <p>按直接输入的数量读图。没有指标输入时去找表，两个输入时先对齐，一个输入时接着算，顶层把请求的结果放回同一张报表。点击指标名可查看对应连线。</p>
+      <div class="node-overview">
+        <table>
+          <thead><tr><th>求值节点</th><th>已有分支</th><th>本节点如何处理</th><th>返回</th></tr></thead>
+          <tbody id="node-list"></tbody>
+        </table>
+      </div>
+      <details class="answer"><summary>辅助调试 · 查看路径、首次转换与复用记录</summary>
+        <p>DFS 让直接依赖先准备好。同一个节点可从多条路径抵达，字典中的同一份分支会被后续使用者复用。输入来自 <code>source_nodes(current)</code>，路径前缀记录的是使用者。</p>
+        <div class="table-scroll"><table>
+          <thead><tr><th>路径</th><th>直接输入</th><th>处理</th></tr></thead><tbody id="trace"></tbody>
+        </table></div>
+      </details>
+    </section>
+
+    <section id="branch" class="chapter">
+      <div class="chapterhead">
+        <h2>八个求值节点如何构建数据流</h2>
+        <a href="./README.md#branches">阅读文字版</a>
+      </div>
+      <p>按本例首次处理的顺序排列。选一个节点，从上往下读它的输入、加工和返回值。点击图中算子或步骤，查看构建理由、代码和对应 SQL。</p>
+      <nav id="branch-tabs" aria-label="按求值节点展开"></nav>
+      <div class="chapterhead" id="branch-heading">
+        <h3>展开 <code id="branch-name"></code> 分支</h3>
+        <div class="graph-links">
+          <button id="branch-locate"></button>
+          <button id="branch-plan">在全图中查看</button>
+          <a id="branch-image" target="_blank" rel="noopener">查看大图</a>
+        </div>
+      </div>
+      <div id="branch-intro"></div>
+      <div class="branch-grid" id="branch-grid">
+        <div class="branch-scroll">
+          <div id="branch-plot" role="group"></div>
+        </div>
+        <div class="branch-notes">
+          <div class="branch-steps" id="branch-steps" role="group" aria-label="数据流构建步骤"></div>
+          <article id="branch-detail" aria-live="polite"></article>
+        </div>
+      </div>
+      <details class="answer" id="branch-answer"></details>
+    </section>
+
+    <section id="plan" class="chapter">
+      <div class="chapterhead"><h2>读完整的数据流 DAG</h2><a href="#optimize">跟进 SOURCE_SCAN，查看合并过程 ↓</a></div>
+      <p>自上而下看 18 层算子。L1–L8 准备和汇总数据，L9–L11 处理日历，L12–L16 计算和组合指标，最后两层排序、限行并输出。</p>
+      <div class="plan-bar">
+        <div class="choices" role="group" aria-label="查看数据流阶段">
+          <button data-plan="before" aria-pressed="true">优化前</button>
+          <button data-plan="after" aria-pressed="false">优化后</button>
+        </div>
+        <label class="scope">追踪指标 <select id="plan-scope" aria-label="追踪指标"></select></label>
+        <div class="graph-links"><strong id="plan-total"></strong>
+          <a id="open-plan" target="_blank" rel="noopener" href="./diagrams/04-plan-before.png">查看大图</a>
+        </div>
+      </div>
+      <p id="plan-note"></p>
+      <div class="plan-key"><span>L3–L12 按分支分列。交叉处留白表示没有连接。选中算子可在图下查看详情。</span><span class="dot done">L3 订单输入</span><span class="dot user">L3 用户输入</span></div>
+      <div class="plan-screen">
+        <div class="plan-canvas" tabindex="0" aria-label="数据流图，小屏幕可横向滚动">
+          <div id="dataflow" class="dataflow" role="group" aria-label="数据流节点"></div>
+        </div>
+        <div id="plan-info" aria-live="polite"></div>
+      </div>
+      <details class="answer"><summary>顶层已经返回 cao_1，为什么还要 build_sink_node？</summary>
+        <p><code>cao_1</code> 组合指标分支。外层 <code>build_plan()</code> 随后追加 <code>obl_0</code>（排序和限行）与 <code>wrd_0</code>（结果出口），才得到完整的 <code>DataflowPlan</code>。这样最后的 20 行来自组合好的报表。</p>
+      </details>
+    </section>
+
+    <section id="optimize" class="chapter">
+      <div class="chapterhead">
+        <h2>数据流节点优化，七路输入如何变成五路</h2>
+        <div class="graph-links"><button data-scan-plan="before">查看 56 个节点</button><button data-scan-plan="after">查看 48 个节点</button></div>
+      </div>
+      <p>七个指标列全部保留。<code>SOURCE_SCAN</code> 让报表里的收入、销量和明细数共用一次用户关联、一次过滤和一次分组。要理解这个变化，先看哪几条分支有机会碰到一起，再看每一层能否合并。</p>
+      <h3>从出口往上找，拿到结果再向下接</h3>
+      <div class="scan-entry">
+        <div>
+          <p><b>从完整计划开始。</b> <code>build_plan()</code> 接好排序和结果出口后，才把计划交给 <code>_optimize_plan()</code>。本例启用 <code>SourceScanOptimizer</code>，它从 <code>wrd_0</code> 访问到 <code>obl_0</code>、<code>cao_1</code>，先优化每条上游。</p>
+          <p><b>分两处组合。</b> 沿指数回溯，先在 <code>cao_0</code> 尝试合并分子和分母。回到顶层 <code>cao_1</code>，再尝试合并七个直接输入。每个组合节点都有自己的候选列表。</p>
+        </div>
+        <div>
+          <pre class="dark"><code># 调用关系简写
+plan = self._optimize_plan(plan, option_set)
+# SourceScanOptimizer.optimize
+result = dataflow_plan.sink_node.accept(self)
+# 以 result.optimized_branch 为新出口</code></pre>
+          <div class="refs" id="scan-entry-links"></div>
+        </div>
+      </div>
+      <details class="answer">
+        <summary>为什么 cm_4 会先变成 cm_11？展开节点映射和两种缓存</summary>
+        <p>普通节点先处理父节点。父节点没变就复用原对象，变了才调用 <code>with_new_parents()</code>。<code>ComputeMetricsNode</code> 有自己的处理方法，本例首次访问会基于优化过的父节点重建。因此收入仍接在 <code>am_2</code> 上，编号已从 <code>cm_4</code> 变为 <code>cm_11</code>。</p>
+        <div class="table-scroll"><table><thead><tr><th>指标</th><th>原节点</th><th>单独优化</th><th>顶层最终引用</th></tr></thead><tbody id="scan-map"></tbody></table></div>
+        <p><code>_node_to_result</code> 记住单个原节点的优化结果。例如再次遇到 <code>cm_0</code>，能直接取回 <code>cm_7</code>。<code>_branch_combiner_cache</code> 记住一对节点的比较结果。顶层把 <code>cm_7</code> 合进 <code>cm_15</code> 后，只替换当前列表里的对应分支，之前建好的比值仍引用 <code>cm_7</code>。</p>
+        <div class="refs" id="scan-cache-links"></div>
+      </details>
+
+      <div id="scan-trials" class="chapterhead"><h3>逐轮看优化器保留了谁</h3><a href="#scan-merge">直接看两次成功合并 ↓</a></div>
+      <p>选择任一轮查看实际比较记录。新输入从左到右尝试已有候选，遇到第一个能合并的就原位替换。全部失败才追加。最后只剩一条就直接返回，多条才建新的 <code>CombineAggregatedOutputsNode</code>。</p>
+      <div class="scan-replay">
+        <div id="scan-rounds" role="group" aria-label="选择尝试合并的轮次"></div>
+        <article id="scan-trial" aria-live="polite"></article>
+      </div>
+      <details class="answer">
+        <summary>怎样在源码里跟完这两层循环？</summary>
+        <div class="scan-entry">
+          <pre class="dark"><code># 对一个 Combine 的所有直接父分支，按源码简写
+kept = []
+for right in optimized_parent_branches:
+    for i, left in enumerate(kept):
+        result = right.accept(combiner_for(left))
+        if result.combined_branch is not None:
+            kept[i] = result.combined_branch
+            break
+    else:
+        kept.append(right)</code></pre>
+          <div><p>外层在 <code>visit_combine_aggregated_outputs_node</code> 中按父节点顺序取右分支。内层 <code>_combine_branches</code> 以一个已有候选为左分支，构造 <code>ComputeMetricsBranchCombiner</code>，让右分支的 <code>accept</code> 分派处理方法。</p>
+          <p>源码用结果列表保留未替换的位置。上面用 <code>break</code> 表示命中后不再试其他候选。比值和顶层一共进行了 17 次候选分支配对，成功 2 次。这个数字不包含每次配对内的逐层检查。</p>
+          <div class="refs" id="scan-loop-links"></div></div>
+        </div>
+      </details>
+
+      <div id="scan-merge" class="chapterhead">
+        <h3>沿两条分支逐层比较</h3>
+        <a id="scan-image" target="_blank" rel="noopener">查看大图</a>
+      </div>
+      <p>每一列都是一条完整的订单分支，横向对齐同一种算子。比较从 L9 的指标输出向上找父节点，父节点匹配后从 L1 向下返回结果。点任一节点查看这一层的条件和代码简写。相同编号表示同一对象在不同列重复展示。</p>
+      <div class="choices" id="scan-pairs" role="group" aria-label="选择一次成功合并"></div>
+      <div class="plan-canvas scan-canvas" tabindex="0" aria-label="对齐两条来源和合并结果，小屏可横向滚动">
+        <div id="scan-figure">
+          <div id="scan-head"></div>
+          <div id="scan-plot" class="dataflow" role="group" aria-label="逐层对照待合并分支和结果"></div>
+        </div>
+      </div>
+      <article id="scan-rule" aria-live="polite"></article>
+      <details class="answer"><summary>为什么实际只少了 8 个节点？</summary>
+        <p>报表的三路变一路，但比值还需要自己的明细数。按整张图去重计数，原来有三条普通订单处理链，现在有两条。每少一条就少 1 个日期限制、3 个选列、1 个用户关联、1 个过滤、1 个聚合、1 个指标输出，共 8 个。原来已经共享的订单源和用户源仍在。</p>
+        <p>每条链有 8 个节点，却接收 9 条输入边，因为用户关联有两个父节点。顶层还少了两条输入边，合计减少 11 条，正好从 65 条变成 54 条。临时的 <code>cm_14</code> 不计入任一端的完整计划。</p>
+      </details>
+
+      <div id="scan-evidence" class="chapterhead"><h3>同一个请求，只切换 SOURCE_SCAN</h3></div>
+      <p>两次 <code>explain</code> 都按 PostgreSQL 方言渲染，使用 SQL 优化级别 O5。对照请求将 <code>dataflow_plan_optimizations</code> 设为空集合。两份 SQL 的输出列名、顺序、排序和限行相同。</p>
+      <div class="table-scroll">
+        <table><thead><tr><th>O5 渲染结果</th><th>SELECT</th><th>FULL JOIN</th><th>LEFT JOIN</th><th>GROUP BY</th><th>SUM</th><th>CTE</th></tr></thead>
+          <tbody><tr><td><a href="./case-10-no-scan.sql" target="_blank" rel="noopener">关闭 · 397 行</a></td><td>28</td><td>7</td><td>5</td><td>7</td><td>5</td><td>5</td></tr>
+          <tr><td><a href="./case-10.sql" target="_blank" rel="noopener">开启 · 337 行</a></td><td>24</td><td>5</td><td>4</td><td>6</td><td>6</td><td>4</td></tr></tbody>
+        </table>
+      </div>
+      <div class="scan-entry">
+        <div><h4>为什么反而多了一次 SUM？</h4>
+          <p>关闭时，明细数在第 40 行求和一次，比值和报表在第 115、279 行都读 <code>cm_0_cte</code>。开启后，报表将明细数和收入、销量放进同一组聚合，原有比值仍单独计算一次明细数。</p>
+          <p>这些数字来自 SQL 结构。单测没有执行查询，无法用它们推断数据库实际扫描了多少次或快了多少。</p>
+        </div>
+        <div><pre id="scan-sql" class="dark"></pre>
+          <div class="refs"><button data-scan-sql="84">看比值中的明细数 · L84</button><button data-scan-sql="185">看报表的三列 · L185–187</button></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="sql" class="chapter">
+      <div class="chapterhead"><h2>从算子到 PostgreSQL</h2>
+        <a class="file-link" href="./case-10.sql" target="_blank" rel="noopener">打开完整 SQL
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg>
+        </a>
+      </div>
+      <p>SQL Visitor 从结果出口向上游取输入，逐层构造 SQL 计划。O5 在这次运行中选出了 4 个 CTE。优化器先裁列、再合并子查询并简化别名，渲染器最后输出 SQL 文本。</p>
+      <details class="answer">
+        <summary>SQL 计划如何从 59 个 SELECT 减到 24 个？</summary>
+        <div class="table-scroll">
+          <table><thead><tr><th>阶段</th><th>SQL 节点</th><th>SELECT</th><th>投影列总数</th></tr></thead>
+            <tbody id="stats"></tbody>
+          </table>
+        </div>
+        <p>投影列总数是所有 SELECT 的列数之和。即使优化以后还有 108 列投影，用户看到的最终报表仍然只有 3 个分组列和 7 个指标列。</p>
+      </details>
+      <div class="sql-reader">
+        <div id="sql-nav" role="group" aria-label="定位 SQL 片段"></div>
+        <div class="sql-file dark">
+          <div class="sql-bar"><span>case-10.sql</span><span id="sql-line-count"></span><button id="copy">复制全文</button></div>
+          <div id="sql-lines" tabindex="0" role="region" aria-label="完整 SQL，可上下和左右滚动"></div>
+        </div>
+      </div>
+      <article id="sql-note" aria-live="polite"></article>
+    </section>
+    <section class="chapter recap">
+      <h2>合上源码，自己推一遍</h2>
+      <details class="answer"><summary>如果只请求 signup_index，顶层还需要七条边吗？</summary>
+        <p>顶层只需要直接连接指数。指数仍依赖比值，比值仍依赖明细数与注册数。收入、销量和日历分支都没有使用者，可以省掉。单输入的顶层可以直接返回指数分支。</p>
+        <button data-pick="drv_1">定位指数节点</button>
+      </details>
+      <details class="answer"><summary>为什么两个派生节点只有一个需要 Combine？</summary>
+        <p>比值要把两组聚合结果按天、地区和 VIP 对齐。指数只需要比值那一列，直接在同一分支上乘 100 就行。两者都走 <code>visit_derived_metrics_query_node</code>。</p>
+        <button data-pick="drv_0">定位比值节点</button>
+      </details>
+      <details class="answer"><summary>LEFT OUTER JOIN 和 FULL OUTER JOIN 各解决什么问题？</summary>
+        <p>订单分支在聚合前通过用户实体补齐地区和 VIP。比值和最终报表在聚合后用三列分组键对齐分支，允许一边缺少对应的组。日历分支另有一个时间脊左连接。</p>
+      </details>
+    </section>
+  </main>
+  <footer class="wrap">
+    <div>采自 <code>test_10_explain_comprehensive_metric_query</code>。节点编号和 SQL 行号以这次独立运行的快照为准。</div>
+    <a href="./trace_case10.py" target="_blank" rel="noopener">采集脚本</a>
+    <a href="./README.md" target="_blank" rel="noopener">复现步骤</a>
+    <a href="#top">回到开头</a>
+  </footer>
+</body>
+</html>
