@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MetricFlow SqlPlan 构建双拓扑可视化（test_10 本地独立版）</title>
+  <title>环节 ④ · SqlPlan 构建与优化渲染（DAG 3 → 48 步建树 + CTE + O5 折叠）</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -252,21 +252,58 @@
       50% { stroke-opacity: 0.4; }
     }
     .pulse-edge { animation: pulseStroke 1.4s ease-in-out infinite; }
+    a { color: inherit; text-decoration: none; }
+    .top-nav { padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 8px; }
+    .nav-pill { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--content); font-size: 12px; font-weight: 600; }
+    .nav-pill:hover { border-color: var(--primary); }
+    .nav-pill.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .doc-card { padding: 20px 22px; display: flex; flex-direction: column; gap: 18px; }
+    .doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    .info-box { padding: 14px; border-radius: 10px; border: 1px solid var(--card-border); background: var(--content); display: flex; flex-direction: column; gap: 6px; }
+    .info-box p { margin: 0; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--card-border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; background: var(--content); }
+    tr.clickable:hover { background: var(--content); cursor: pointer; }
+    .drawer-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); z-index: 90; display: none; }
+    .drawer-backdrop.open { display: block; }
+    .drawer { position: fixed; top: 0; right: 0; width: min(500px, 95vw); height: 100vh; background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 28px rgba(0,0,0,0.18); z-index: 100; transform: translateX(100%); transition: transform 0.2s ease; display: flex; flex-direction: column; }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head { padding: 14px 16px; border-bottom: 1px solid var(--card-border); display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .drawer-body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+    .drawer-sec { border: 1px solid var(--card-border); background: var(--content); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .drawer-sec-title { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
   </style>
 </head>
 <body>
   <div class="container">
+
+    <!-- Unified 4-Stage Navigation -->
+    <nav class="card top-nav">
+      <div class="nav-links">
+        <a class="nav-pill" href="./01-环节1-指标依赖图构建.html">环节 ① · 指标依赖图 (DAG 1)</a>
+        <a class="nav-pill" href="./02-环节2-数据流展开.html">环节 ② · 数据流展开 (DAG 2)</a>
+        <a class="nav-pill" href="./03-环节3-同源扫描合并优化.html">环节 ③ · 同源合并 (DAG 3)</a>
+        <a class="nav-pill active" href="./04-环节4-SqlPlan构建与优化渲染.html">环节 ④ · SqlPlan 与 O5 渲染</a>
+      </div>
+      <div class="controls">
+        <a class="btn btn-sm" href="./case-10.sql" target="_blank">完整 SQL (337行) ↗</a>
+        <button id="btn-theme" class="btn btn-sm" title="切换浅色/深色主题">🌙 深色</button>
+      </div>
+    </nav>
 
     <!-- Top Control Bar -->
     <header class="card header-card">
       <div class="header-top">
         <div class="title-wrap">
           <div class="badge-row">
-            <span class="badge badge-primary">本地离线独立版</span>
-            <span class="mono muted">test_10_explain_comprehensive_metric_query</span>
+            <span class="badge badge-primary">环节 ④ 独立解析页 · 48 步 DFS + 挂 WITH + O5 折叠</span>
+            <span class="mono muted">dataflow_to_sql.py · dataflow_to_cte.py · dataflow_to_subquery.py</span>
           </div>
           <h1>
-            左：<code style="color: var(--primary)">DataflowPlan</code> 完整 DAG 拓扑 ⇄ 右：<code style="color: var(--success)">SqlPlan</code> 随进度逐步生长的子树森林
+            左：<code style="color: var(--primary)">DataflowPlan</code> (DAG 3 · 48 节点) ⇄ 右：<code style="color: var(--success)">SqlPlan</code> 随进度逐步生长的子树森林
           </h1>
         </div>
 
@@ -280,7 +317,6 @@
             <option value="1400" selected>中速 (1.4s)</option>
             <option value="700">快速 (0.7s)</option>
           </select>
-          <button id="btn-theme" class="btn" title="切换浅色/深色主题">🌙 深色</button>
         </div>
       </div>
 
@@ -383,6 +419,53 @@
           </div>
           <pre id="sql-preview" class="sql-box"></pre>
         </div>
+      </div>
+    </section>
+
+    <!-- Detailed Topology Deep Dive -->
+    <section class="card doc-card">
+      <div>
+        <h2>本环节拓扑图处理深度解析：从 48 个 Dataflow 节点到最终 337 行 SQL</h2>
+        <div class="muted">核心源码：<code>dataflow_to_sql.py</code>（总控与挂 WITH / 优化）· <code>dataflow_to_cte.py</code>（CTE 抽离分派）· <code>dataflow_to_subquery.py</code>（13 类节点翻译）</div>
+      </div>
+
+      <div class="doc-grid">
+        <div class="info-box">
+          <h3>1. <code>MetricTimeDimensionTransformNode</code>：一扩 + 一滤</h3>
+          <p><strong>一滤</strong>：只放行 <code>agg_time_dimension</code> 匹配的简单指标（若同表有多时间列则拆多节点分算）。<strong>一扩</strong>：保留原有时间列，并把本地时间列 11 个粒度/extract 复制为 <code>metric_time__*</code>（5 个 <code>DATE_TRUNC</code> 看趋势 + 6 个 <code>EXTRACT</code> 看周期，其中 <code>dow</code> 为 ISO 周一=1~周日=7）。在 <code>test_10</code> 中前 3 次调用为引擎初始化预热，第 4 次才是 <code>explain()</code> 首次构建 <code>sma_10001_cte</code>。</p>
+        </div>
+        <div class="info-box">
+          <h3>2. CTE 提取：定义与读取分离 + 天然拓扑序</h3>
+          <p>命中共享集合（<code>sma_10001, sma_10002, cm_8, cm_9</code>）时，完整 SQL 侧挂存入 <code>_node_to_cte_generation_result</code>，对外仅返回轻量的 <code>SELECT ... FROM {id}_cte</code>。因后序递归特性，被依赖 CTE 一定先入字典，天然保证 <code>WITH</code> 拓扑顺序合法；且不提前裁剪或下推 WHERE。</p>
+        </div>
+        <div class="info-box">
+          <h3>3. <code>dataflow_to_sql.py:253</code> 不是最终 SQL 原文</h3>
+          <p>48 步 DFS 结束并在 L228-L241 挂上顶层 <code>cte_sources</code> 后，第 253 行得到的是<strong>语义完整但臃肿的原始 SQL 树（77 节点、59 SELECT、980 列）</strong>。随后需经 <strong>O5 优化器</strong>（列裁剪把 <code>sma_10001_cte</code> 48→6 列、子查询折叠 59→24 SELECT）与 <strong>方言渲染器</strong> 才真正产出 337 行 PostgreSQL 文本。</p>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto;">
+        <h3 style="margin-bottom: 8px;">13 类 Dataflow 节点由 <code>parentNode</code> 构建 <code>SqlSelectStatementNode</code> 速查表（点击任意行跳转到真实步骤）</h3>
+        <table>
+          <thead>
+            <tr><th>节点类型</th><th>父节点数</th><th>FROM / JOIN 组装方式</th><th>SELECT / WHERE / GROUP BY 核心加工</th><th>test_10 跳转</th></tr>
+          </thead>
+          <tbody>
+            <tr class="clickable" onclick="jumpDoc(1)"><td class="mono">ReadSqlSourceNode</td><td>0 个</td><td class="mono">FROM 物理表</td><td>按语义模型展开全量基础列（指标输入、维度、时间、实体）</td><td class="mono" style="color:var(--primary)">rss_10001 (#1)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(2)"><td class="mono">MetricTimeDimensionTransformNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>按 agg_time_dimension 过滤指标 + 复制追加 11 个 metric_time__* 列</td><td class="mono" style="color:var(--primary)">sma_10001 (#2)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(3)"><td class="mono">ConstrainTimeRangeNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>全列透传 + 追加 WHERE metric_time__day BETWEEN start AND end</td><td class="mono" style="color:var(--primary)">ctr_0 (#3)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(6)"><td class="mono">SelectorNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>按 include_specs 做语义级列裁剪，仅投影所需列</td><td class="mono" style="color:var(--primary)">pfe_0 (#6)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(7)"><td class="mono">JoinOnEntitiesNode</td><td>2+ 个</td><td class="mono">FROM (左) LEFT JOIN (右)</td><td>按公共实体键等值连接，给右表维度挂实体前缀（user__region）</td><td class="mono" style="color:var(--primary)">jso_0 (#7)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(9)"><td class="mono">WhereFilterNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>全列透传 + 追加用户业务 WHERE 过滤条件</td><td class="mono" style="color:var(--primary)">wcc_0 (#9)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(28)"><td class="mono">AggregateSimpleMetricInputsNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>查指标定义给输入列套 SUM(...) 等聚合函数，其余维度进 GROUP BY</td><td class="mono" style="color:var(--primary)">am_6 (#28)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(20)"><td class="mono">ComputeMetricsNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>聚合输入转正为 Metric，或算比率(NULLIF) / 派生(*100) / 补零(COALESCE)</td><td class="mono" style="color:var(--primary)">cm_9 (#20)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(46)"><td class="mono">CombineAggregatedOutputsNode</td><td>2~N 个</td><td class="mono">FROM (父1) FULL JOIN (父2..N)</td><td>链式 FULL OUTER JOIN + COALESCE 合并维度键 + MAX 合并指标 + GROUP BY</td><td class="mono" style="color:var(--primary)">cao_3 (#46)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(38)"><td class="mono">AliasSpecsNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>重命名指定 Spec 别名（如时间脊 ds__day → metric_time__day）</td><td class="mono" style="color:var(--primary)">as_0 (#38)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(42)"><td class="mono">JoinToTimeSpineNode</td><td>2 个</td><td class="mono">FROM (时间脊) LEFT JOIN (聚合)</td><td>时间脊作左表按 metric_time__day 左连，保留缺失日期行</td><td class="mono" style="color:var(--primary)">jts_0 (#42)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(47)"><td class="mono">OrderByLimitNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>全列透传 + 附加全局 ORDER BY 与 LIMIT 20</td><td class="mono" style="color:var(--primary)">obl_1 (#47)</td></tr>
+            <tr class="clickable" onclick="jumpDoc(48)"><td class="mono">WriteToResultDataTableNode</td><td>1 个</td><td class="mono">FROM (parent)</td><td>开启 use_column_orderer=True，按 INPUT_ORDER 重排输出列顺序</td><td class="mono" style="color:var(--primary)">wrd_1 (#48)</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -534,7 +617,7 @@
         const isCte = s.mode === "CTE_CREATE";
 
         const g = svgEl("g", { class: "svg-node" });
-        g.addEventListener("click", () => { stopPlay(); goToStep(s.order); });
+        g.addEventListener("click", () => openStepNodeDrawer(s.order, "Dataflow 节点"));
 
         let stroke = cBorder, sw = 1.2, fill = isVisited ? cCard : cContent;
         if (isCurrent) { stroke = cPrimary; sw = 2.8; fill = cCard; }
@@ -775,7 +858,7 @@
         }
 
         const g = svgEl("g", { class: "svg-node" });
-        if (node.step) g.addEventListener("click", () => { stopPlay(); goToStep(node.step); });
+        g.addEventListener("click", () => openSqlTreeNodeDrawer(node));
 
         let fill = cCard, stroke = cBorder, sw = 1.4;
         if (node.isNew) { stroke = cPrimary; sw = 2.8; }
@@ -906,13 +989,111 @@
       renderStep(currentStep, false);
     };
 
+    function openStepNodeDrawer(order, sourceLabel) {
+      const s = STEPS[order - 1];
+      if (!s) return;
+      const children = STEPS.filter(x => x.order <= 48 && x.parents.includes(s.node_id));
+      document.getElementById("nd-id").textContent = `#${s.order} ${s.node_id}`;
+      document.getElementById("nd-type").textContent = `${sourceLabel} · ${s.node_type}`;
+      document.getElementById("nd-title").textContent = s.title;
+      document.getElementById("nd-jump").textContent = `定位画布到 Step #${s.order}`;
+      document.getElementById("nd-jump").onclick = () => { closeDrawer(); stopPlay(); goToStep(s.order); };
+      document.getElementById("nd-desc").innerHTML = s.points.map(p => `• ${p}`).join("\n");
+      document.getElementById("nd-sql").textContent = `Visitor 方法：${s.method}\n转换模式：${s.mode}${s.cte ? ` (CTE: ${s.cte})` : ""}\n列数变化：${s.parents.length === 0 ? `展开 ${s.cols_out} 列` : `${s.cols_in} 列输入 → ${s.cols_out} 列输出`}\n\n${s.sql}`;
+      document.getElementById("nd-parents").innerHTML = s.parents.length
+        ? s.parents.map(pid => {
+            const ps = stepById[pid];
+            return ps ? `<button class="btn btn-sm mono" onclick="openStepNodeDrawer(${ps.order}, '父节点')">← ${pid} (#${ps.order}${ps.cte ? ` · ${ps.cte}` : ""})</button>` : "";
+          }).join("")
+        : `<span class="muted">无 parentNode（叶子物理源表）</span>`;
+      document.getElementById("nd-children").innerHTML = children.length
+        ? children.map(ch => `<button class="btn btn-sm mono" onclick="openStepNodeDrawer(${ch.order}, '下游节点')">→ ${ch.node_id} (#${ch.order})</button>`).join("")
+        : `<span class="muted">无下游节点（顶层终点）</span>`;
+      document.getElementById("drawer-backdrop").classList.add("open");
+      document.getElementById("node-drawer").classList.add("open");
+    }
+
+    function openSqlTreeNodeDrawer(node) {
+      if (node.isTable) {
+        const s = STEPS[(node.step || 1) - 1];
+        document.getElementById("nd-id").textContent = node.label.replace("\n", ": ");
+        document.getElementById("nd-type").textContent = "SqlTableNode (底层物理表)";
+        document.getElementById("nd-title").textContent = `物理表引用：${node.label.split("\n")[1] || ""}`;
+        document.getElementById("nd-jump").textContent = `定位到对应建树步骤 #${node.step}`;
+        document.getElementById("nd-jump").onclick = () => { closeDrawer(); stopPlay(); goToStep(node.step); };
+        document.getElementById("nd-desc").textContent = "• 这是 SqlPlan 树的最底层物理表叶子（SqlTableNode），不依赖任何子查询。\n• 由外层 ReadSqlSourceNode 的 SqlSelectStatementNode 通过 FROM 引用并展开全量语义列。";
+        document.getElementById("nd-sql").textContent = s ? s.sql : "";
+        document.getElementById("nd-parents").innerHTML = `<span class="muted">物理表无上游输入</span>`;
+        document.getElementById("nd-children").innerHTML = s ? `<button class="btn btn-sm mono" onclick="openStepNodeDrawer(${s.order}, '外层 SELECT')">→ ${s.node_id} (#${s.order})</button>` : "";
+        document.getElementById("drawer-backdrop").classList.add("open");
+        document.getElementById("node-drawer").classList.add("open");
+        return;
+      }
+      if (node.isCteRef) {
+        const s = STEPS[(node.step || 1) - 1];
+        document.getElementById("nd-id").textContent = node.label.replace("\n", ": ");
+        document.getElementById("nd-type").textContent = "SqlTableNode (CTE 复用读取视图)";
+        document.getElementById("nd-title").textContent = `复用共享 CTE：${node.label.split("\n")[1] || ""}`;
+        document.getElementById("nd-jump").textContent = `定位到该 CTE 抽取步骤 #${node.step}`;
+        document.getElementById("nd-jump").onclick = () => { closeDrawer(); stopPlay(); goToStep(node.step); };
+        document.getElementById("nd-desc").textContent = "• DataflowNodeToSqlCteVisitor 命中 _node_to_cte_generation_result 缓存后返回的轻量读取节点。\n• 它不复制上游子查询树，而是把 from_source 替换成指向 WITH 定义的虚拟表名，大幅避免 SQL 膨胀。";
+        document.getElementById("nd-sql").textContent = s ? s.sql : "";
+        document.getElementById("nd-parents").innerHTML = s ? `<button class="btn btn-sm mono" onclick="openStepNodeDrawer(${s.order}, 'CTE 定义源')">← 查看 CTE 定义 ${s.node_id} (#${s.order})</button>` : "";
+        document.getElementById("nd-children").innerHTML = `<span class="muted">被当前分支外层 SELECT 的 FROM / JOIN 引用</span>`;
+        document.getElementById("drawer-backdrop").classList.add("open");
+        document.getElementById("node-drawer").classList.add("open");
+        return;
+      }
+      if (node.step) openStepNodeDrawer(node.step, currentStep === 50 ? "O5 折叠后 SqlPlan 节点" : "SqlSelectStatementNode");
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawer-backdrop").classList.remove("open");
+      document.getElementById("node-drawer").classList.remove("open");
+    }
+
     document.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowRight") { stopPlay(); goToStep(currentStep + 1); }
+      if (e.key === "Escape") closeDrawer();
+      else if (e.key === "ArrowRight") { stopPlay(); goToStep(currentStep + 1); }
       else if (e.key === "ArrowLeft") { stopPlay(); goToStep(currentStep - 1); }
       else if (e.key === " ") { e.preventDefault(); togglePlay(); }
     });
 
+    function jumpDoc(n) { stopPlay(); goToStep(n); window.scrollTo({ top: 0, behavior: "smooth" }); }
     renderStep(1, true);
   </script>
+
+  <div id="drawer-backdrop" class="drawer-backdrop" onclick="closeDrawer()"></div>
+  <aside id="node-drawer" class="drawer" aria-label="节点详情">
+    <div class="drawer-head">
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        <div class="badge-row">
+          <span id="nd-id" class="badge badge-primary mono">sma_10001</span>
+          <span id="nd-type" class="badge mono">MetricTimeDimensionTransformNode</span>
+        </div>
+        <h3 id="nd-title" style="font-size:15px;">节点详情</h3>
+      </div>
+      <button class="btn btn-sm" onclick="closeDrawer()">✕ 关闭</button>
+    </div>
+    <div class="drawer-body">
+      <button id="nd-jump" class="btn btn-primary" style="width:100%;">定位画布到本步</button>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">节点处理逻辑与构建思路</span>
+        <p id="nd-desc" style="margin:0;font-size:13px;white-space:pre-line;"></p>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">上游父节点 (parent_nodes，点击继续追踪)</span>
+        <div id="nd-parents" class="chip-row"></div>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">下游消费节点 (consumers，点击继续追踪)</span>
+        <div id="nd-children" class="chip-row"></div>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">Visitor 方法、列数变化与 SQL 骨架</span>
+        <pre id="nd-sql" class="sql-box"></pre>
+      </div>
+    </div>
+  </aside>
 </body>
 </html>

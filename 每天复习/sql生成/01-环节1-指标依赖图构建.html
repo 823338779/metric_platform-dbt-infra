@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>环节 ① · 指标依赖图构建（请求栈 → MetricEvaluationPlan DAG 1）</title>
+  <style>
+    :root {
+      --bg: #f8fafc; --card: #ffffff; --content: #f1f5f9;
+      --border: #cbd5e1; --card-border: #e2e8f0;
+      --fg: #0f172a; --muted: #64748b;
+      --primary: #2563eb; --primary-fg: #ffffff;
+      --warning: #d97706; --success: #059669; --danger: #dc2626;
+      --code-fg: #1e293b; --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    html.dark {
+      --bg: #0b1120; --card: #111827; --content: #1e293b;
+      --border: #334155; --card-border: #1f2937;
+      --fg: #f1f5f9; --muted: #94a3b8;
+      --primary: #3b82f6; --primary-fg: #ffffff;
+      --warning: #f59e0b; --success: #10b981; --danger: #ef4444;
+      --code-fg: #e2e8f0; --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.6; }
+    code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1640px; margin: 0 auto; padding: 14px 16px 36px; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+    .top-nav { padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 8px; }
+    .nav-pill { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--content); font-size: 12px; font-weight: 600; }
+    .nav-pill:hover { border-color: var(--primary); }
+    .nav-pill.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .header-card { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+    .header-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--content); }
+    .badge-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .badge-success { background: var(--success); color: var(--primary-fg); border-color: var(--success); }
+    .badge-warning { background: var(--warning); color: var(--primary-fg); border-color: var(--warning); }
+    h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    h2 { margin: 0; font-size: 15px; font-weight: 700; }
+    h3 { margin: 0; font-size: 14px; font-weight: 700; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--content); color: var(--fg); font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn:hover:not(:disabled) { border-color: var(--primary); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .btn-sm { padding: 4px 9px; font-weight: 500; }
+    .slider-row { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--card-border); }
+    input[type="range"] { flex: 1; accent-color: var(--primary); cursor: pointer; }
+    .jump-bar { display: flex; align-items: center; gap: 8px; overflow-x: auto; white-space: nowrap; }
+    .dual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 1100px) { .dual-grid { grid-template-columns: 1fr; } }
+    .panel { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+    .panel-head { padding: 12px 16px; border-bottom: 1px solid var(--card-border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .panel-viewport { height: 500px; overflow: auto; background: var(--bg); scrollbar-width: thin; }
+    .inspector-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .inspector-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--card-border); }
+    .inspector-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 960px) { .inspector-grid { grid-template-columns: 1fr; } }
+    .sub-box { border-radius: 10px; border: 1px solid var(--border); background: var(--content); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .sub-box-primary { border-color: var(--primary); background: var(--bg); }
+    .points-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    pre.code-box { margin: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--code-fg); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
+    /* Deep Dive Doc Section */
+    .doc-card { padding: 20px 22px; display: flex; flex-direction: column; gap: 18px; }
+    .doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    .info-box { padding: 14px; border-radius: 10px; border: 1px solid var(--card-border); background: var(--content); display: flex; flex-direction: column; gap: 6px; }
+    .info-box p { margin: 0; font-size: 13px; color: var(--fg); }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--card-border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; background: var(--content); }
+    tr.clickable:hover { background: var(--content); cursor: pointer; }
+    .svg-node { cursor: pointer; }
+    .svg-node:hover rect { filter: brightness(1.07); }
+    .drawer-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); z-index: 90; display: none; }
+    .drawer-backdrop.open { display: block; }
+    .drawer { position: fixed; top: 0; right: 0; width: min(460px, 94vw); height: 100vh; background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 28px rgba(0,0,0,0.18); z-index: 100; transform: translateX(100%); transition: transform 0.2s ease; display: flex; flex-direction: column; }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head { padding: 14px 16px; border-bottom: 1px solid var(--card-border); display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .drawer-body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+    .drawer-sec { border: 1px solid var(--card-border); background: var(--content); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .drawer-sec-title { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    @keyframes pulseStroke { 0%,100% { stroke-opacity: 1; } 50% { stroke-opacity: 0.35; } }
+    .pulse-edge { animation: pulseStroke 1.3s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Unified 4-Stage Navigation -->
+    <nav class="card top-nav">
+      <div class="nav-links">
+        <a class="nav-pill active" href="./01-环节1-指标依赖图构建.html">环节 ① · 指标依赖图 (DAG 1)</a>
+        <a class="nav-pill" href="./02-环节2-数据流展开.html">环节 ② · 数据流展开 (DAG 2)</a>
+        <a class="nav-pill" href="./03-环节3-同源扫描合并优化.html">环节 ③ · 同源合并 (DAG 3)</a>
+        <a class="nav-pill" href="./04-环节4-SqlPlan构建与优化渲染.html">环节 ④ · SqlPlan 与 O5 渲染</a>
+      </div>
+      <div class="controls">
+        <a class="btn btn-sm" href="./case-10.sql" target="_blank">完整 SQL ↗</a>
+        <button id="btn-theme" class="btn btn-sm">🌙 深色</button>
+      </div>
+    </nav>
+
+    <!-- Header & Playback -->
+    <header class="card header-card">
+      <div class="header-top">
+        <div>
+          <div class="badge-row" style="margin-bottom: 4px;">
+            <span class="badge badge-primary">环节 ① 独立解析页</span>
+            <span class="mono muted">dfs_me_planner.py · DepthFirstSearchMetricEvaluationPlanner.build_plan()</span>
+          </div>
+          <h1>请求栈 → 指标依赖图（<code>MetricEvaluationPlan</code> · 8 节点 10 边）</h1>
+        </div>
+        <div class="controls">
+          <button id="btn-prev" class="btn">← 上一步</button>
+          <button id="btn-play" class="btn btn-primary">▶ 自动播放</button>
+          <button id="btn-next" class="btn">下一步 →</button>
+          <button id="btn-reset" class="btn">重置</button>
+          <select id="speed-select" class="btn">
+            <option value="2200">慢速 (2.2s)</option>
+            <option value="1400" selected>中速 (1.4s)</option>
+            <option value="750">快速 (0.75s)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="slider-row">
+        <span id="step-counter" class="mono" style="font-size: 12px; font-weight: 700; color: var(--primary); min-width: 82px;">Step 1 / 13</span>
+        <input id="step-slider" type="range" min="1" max="13" value="1" />
+        <span id="step-tag" class="badge">压栈等待</span>
+      </div>
+
+      <div class="jump-bar">
+        <span class="muted">关键节点：</span>
+        <button data-jump="1" class="btn btn-sm jump-btn">#1 压栈 signup_index</button>
+        <button data-jump="3" class="btn btn-sm jump-btn">#3 首叶子 smp_0</button>
+        <button data-jump="5" class="btn btn-sm jump-btn">#5 比率融合 drv_0</button>
+        <button data-jump="7" class="btn btn-sm jump-btn">#7 缓存命中 drv_0</button>
+        <button data-jump="10" class="btn btn-sm jump-btn">#10 缓存命中 smp_0</button>
+        <button data-jump="13" class="btn btn-sm jump-btn">#13 顶层封口 tpl_0</button>
+        <span class="muted" style="margin-left: auto;">快捷键：← / → 步进，Space 播放/暂停</span>
+      </div>
+    </header>
+
+    <!-- Dual Topology Panels -->
+    <div class="dual-grid">
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <h2>① 左侧：显式 DFS 待处理栈 <code>pending</code> 与公式定义</h2>
+            <div class="muted">右端出栈（反向入栈保序）；遇到未建依赖先压回自己，再把依赖压在栈顶。</div>
+          </div>
+          <div class="controls">
+            <button id="l-zoom-out" class="btn btn-sm">−</button>
+            <span id="l-zoom-label" class="mono" style="font-size: 12px; min-width: 38px; text-align: center;">95%</span>
+            <button id="l-zoom-in" class="btn btn-sm">+</button>
+          </div>
+        </div>
+        <div class="panel-viewport"><svg id="left-svg" style="display: block;"></svg></div>
+      </section>
+
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <div class="badge-row">
+              <h2>② 右侧：<code>MetricEvaluationPlan</code> (DAG 1) 逐步生长</h2>
+              <span id="right-stats" class="badge mono">0 / 8 节点</span>
+            </div>
+            <div class="muted">依赖齐备后自底向上生长新节点与依赖边；绿色 HIT 表示直接命中缓存复用。</div>
+          </div>
+          <div class="controls">
+            <button id="r-zoom-out" class="btn btn-sm">−</button>
+            <span id="r-zoom-label" class="mono" style="font-size: 12px; min-width: 38px; text-align: center;">95%</span>
+            <button id="r-zoom-in" class="btn btn-sm">+</button>
+          </div>
+        </div>
+        <div class="panel-viewport"><svg id="right-svg" style="display: block;"></svg></div>
+      </section>
+    </div>
+
+    <!-- Step Inspector -->
+    <section class="card inspector-card">
+      <div class="inspector-head">
+        <div class="badge-row">
+          <span id="cur-id" class="badge badge-primary mono">Step 1</span>
+          <span id="cur-kind" class="badge">压栈等待</span>
+          <h3 id="cur-title">标题</h3>
+        </div>
+        <span id="cur-meta" class="mono muted"></span>
+      </div>
+      <div class="inspector-grid">
+        <div class="sub-box sub-box-primary">
+          <span style="font-size: 12px; font-weight: 700; color: var(--primary);">本步拓扑构建动作：</span>
+          <ul id="cur-points" class="points-list"></ul>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0;">
+          <span style="font-size: 12px; font-weight: 700; color: var(--success);">栈与缓存状态快照</span>
+          <pre id="cur-code" class="code-box"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Detailed Topology Deep Dive -->
+    <section class="card doc-card">
+      <div>
+        <h2>本环节拓扑图处理深度解析</h2>
+        <div class="muted">源码入口：<code>metricflow/metric_evaluation/dfs_me_planner.py</code> → <code>DepthFirstSearchMetricEvaluationPlanner.build_plan()</code></div>
+      </div>
+
+      <div class="doc-grid">
+        <div class="info-box">
+          <h3>1. 核心职责：纯公式拆解，不碰物理表</h3>
+          <p>DAG 1 只回答三个纯数学问题：<strong>复合指标依赖哪些基础指标？必须按什么顺序算？哪些中间结果会被多个地方共用？</strong>它完全不知道物理表叫 <code>order_detail</code> 还是 <code>user</code>，也不做任何 JOIN 规划。</p>
+        </div>
+        <div class="info-box">
+          <h3>2. 去重铁律：<code>MetricQueryElement</code> 作缓存键</h3>
+          <p>缓存字典 <code>query_element_to_node</code> 的 Key 不是指标名字符串，而是完整的 <code>MetricQueryElement</code>（含指标名、过滤、别名、时间偏移、分组粒度与下推状态）。只有完整口径一致才共享节点，绝不把“当月”和“上月偏移”错误合并。</p>
+        </div>
+        <div class="info-box">
+          <h3>3. 为什么收入/销量/订单明细这里没连线？</h3>
+          <p>三者的数学公式互不依赖，因此在 DAG 1 是 3 个独立叶子（<code>smp_2</code>、<code>smp_3</code>、<code>smp_0</code>）。“它们碰巧来自同一张订单表”属于物理取数优化，刻意推迟到<strong>环节 ③ <code>SOURCE_SCAN</code></strong> 统一合并。</p>
+        </div>
+        <div class="info-box">
+          <h3>4. 为什么 3 个节点被指向了 2 次（菱形共享）？</h3>
+          <p><code>smp_0 (order_lines)</code>、<code>smp_1 (user_signups)</code>、<code>drv_0 (orders_per_signup)</code> 既作为派生指标的底层输入，又被用户直接点名查询。这种共享拓扑在环节 ② 会直接复用分支，在环节 ④ 直接触发 <code>cm_8_cte</code> 与 <code>cm_9_cte</code> 抽取！</p>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto;">
+        <h3 style="margin-bottom: 8px;">13 步完整拓扑演进账本（点击任意行跳转到该步）</h3>
+        <table>
+          <thead>
+            <tr><th>步</th><th>弹出指标 (pop)</th><th>依赖检查</th><th>拓扑图动作</th><th>已建节点数</th></tr>
+          </thead>
+          <tbody id="ledger-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const STEPS = [
+      { step: 1, tag: "压栈等待", kind: "PUSH_DEP", pop: "signup_index", pending: ["orders_per_signup", "gross_revenue", "units_sold", "order_lines", "user_signups", "calendar_order_lines"], built: [], newNode: null, check: "缺 orders_per_signup", action: "压回 signup_index，再压入 orders_per_signup",
+        title: "弹出 signup_index：发现依赖 orders_per_signup 未构建 → 压回栈中", meta: "DepthFirstSearchMetricEvaluationPlanner",
+        points: ["从逆序初始化的栈顶弹出第 1 个用户请求指标 signup_index（orders_per_signup * 100）。", "查缓存发现 orders_per_signup 尚未建节点，于是把 signup_index 压回栈中，再把 orders_per_signup 压在它上方。", "右侧 DAG 1 此时仍为 0 节点。"],
+        code: `pop: "signup_index"\ndeps: ["orders_per_signup"]  --> 未在 query_element_to_node 中\npush("signup_index") -> push("orders_per_signup")\nbuilt: []` },
+      { step: 2, tag: "压栈等待", kind: "PUSH_DEP", pop: "orders_per_signup", pending: ["signup_index", "orders_per_signup", "gross_revenue", "units_sold", "order_lines", "user_signups", "calendar_order_lines"], built: [], newNode: null, check: "缺 order_lines, user_signups", action: "压回比率节点，压入 2 个原子依赖",
+        title: "弹出 orders_per_signup：分子分母均未构建 → 继续压栈", meta: "Ratio Metric → 2 Base Deps",
+        points: ["弹出比率指标 orders_per_signup = order_lines / user_signups。", "两个基础依赖均未构建：压回 orders_per_signup，再依次压入 user_signups、order_lines（使 order_lines 位于栈顶先建）。"],
+        code: `pop: "orders_per_signup"\ndeps: ["order_lines", "user_signups"] --> 均未构建\npush(orders_per_signup) -> push(user_signups) -> push(order_lines)` },
+      { step: 3, tag: "新建原子节点", kind: "BUILD_SIMPLE", pop: "order_lines", pending: ["user_signups", "orders_per_signup", "signup_index", "orders_per_signup", "gross_revenue", "units_sold", "order_lines", "user_signups", "calendar_order_lines"], built: ["smp_0"], newNode: "smp_0", check: "无依赖", action: "新建叶子 smp_0 写入缓存",
+        title: "弹出 order_lines（原子指标，无依赖）→ 在 DAG 1 种下 smp_0！", meta: "SimpleMetricsQueryNode(order_lines)",
+        points: ["order_lines 无前置公式依赖，立即创建 SimpleMetricsQueryNode (smp_0) 写入 DAG 1 与缓存字典。"],
+        code: `pop: "order_lines" (SIMPLE)\nCREATE smp_0 = SimpleMetricsQueryNode(["order_lines"])\nquery_element_to_node[order_lines] = smp_0` },
+      { step: 4, tag: "新建原子节点", kind: "BUILD_SIMPLE", pop: "user_signups", pending: ["orders_per_signup", "signup_index", "orders_per_signup", "gross_revenue", "units_sold", "order_lines", "user_signups", "calendar_order_lines"], built: ["smp_0", "smp_1"], newNode: "smp_1", check: "无依赖", action: "新建叶子 smp_1 写入缓存",
+        title: "弹出 user_signups（原子指标）→ 种下 smp_1！", meta: "SimpleMetricsQueryNode(user_signups)",
+        points: ["user_signups 无前置依赖，创建 smp_1 并写入缓存。右侧 DAG 1 已有 2 棵独立原子叶子。"],
+        code: `pop: "user_signups" (SIMPLE)\nCREATE smp_1 = SimpleMetricsQueryNode(["user_signups"])\nbuilt: [smp_0, smp_1]` },
+      { step: 5, tag: "派生融合", kind: "BUILD_DERIVED", pop: "orders_per_signup", pending: ["signup_index", "orders_per_signup", "gross_revenue", "units_sold", "order_lines", "user_signups", "calendar_order_lines"], built: ["smp_0", "smp_1", "drv_0"], newNode: "drv_0", check: "smp_0, smp_1 全齐", action: "新建 drv_0 并连 2 条依赖边",
+        title: "再次弹出 orders_per_signup：依赖齐备 → drv_0 融合 smp_0 + smp_1！", meta: "DerivedMetricsQueryNode(orders_per_signup)",
+        points: ["此时 order_lines (smp_0) 与 user_signups (smp_1) 均已入缓存。", "创建 drv_0，添加两条 MetricQueryDependencyEdge：drv_0 → smp_0、drv_0 → smp_1，两棵叶子首次融合！"],
+        code: `pop: "orders_per_signup"\nALL DEPS READY: [smp_0, smp_1]\nCREATE drv_0 + edges(drv_0→smp_0, drv_0→smp_1)` },
+      { step: 6, tag: "派生叠加", kind: "BUILD_DERIVED", pop: "signup_index", pending: ["orders_per_signup", "gross_revenue", "units_sold", "order_lines", "user_signups", "calendar_order_lines"], built: ["smp_0", "smp_1", "drv_0", "drv_1"], newNode: "drv_1", check: "drv_0 齐备", action: "新建 drv_1 并连边 drv_1 → drv_0",
+        title: "再次弹出 signup_index：依赖 drv_0 齐备 → 叠加 drv_1！", meta: "DerivedMetricsQueryNode(signup_index)",
+        points: ["drv_0 已就绪，在其上叠加 drv_1（orders_per_signup * 100），完整派生链成型。"],
+        code: `pop: "signup_index"\nALL DEPS READY: [drv_0]\nCREATE drv_1 + edge(drv_1→drv_0)` },
+      { step: 7, tag: "缓存命中", kind: "CACHE_HIT", pop: "orders_per_signup", pending: ["gross_revenue", "units_sold", "order_lines", "user_signups", "calendar_order_lines"], built: ["smp_0", "smp_1", "drv_0", "drv_1"], newNode: "drv_0", check: "命中缓存", action: "跳过建点，直接复用 drv_0",
+        title: "弹出用户直接请求的 orders_per_signup → 命中缓存 drv_0！", meta: "Cache Hit → drv_0",
+        points: ["用户同时点了 signup_index 和 orders_per_signup，完整 MetricQueryElement 完全相同，直接命中缓存复用 drv_0。"],
+        code: `pop: "orders_per_signup"\nif current_query_element in query_element_to_node: continue  # HIT drv_0!` },
+      { step: 8, tag: "新建原子节点", kind: "BUILD_SIMPLE", pop: "gross_revenue", pending: ["units_sold", "order_lines", "user_signups", "calendar_order_lines"], built: ["smp_0", "smp_1", "drv_0", "drv_1", "smp_2"], newNode: "smp_2", check: "无依赖", action: "新建叶子 smp_2",
+        title: "弹出 gross_revenue → 种下 smp_2！", meta: "SimpleMetricsQueryNode(gross_revenue)",
+        points: ["独立原子指标，创建 smp_2（收入）。此时与 smp_0 没有任何连线，因为数学公式互不依赖。"],
+        code: `CREATE smp_2 = SimpleMetricsQueryNode(["gross_revenue"])` },
+      { step: 9, tag: "新建原子节点", kind: "BUILD_SIMPLE", pop: "units_sold", pending: ["order_lines", "user_signups", "calendar_order_lines"], built: ["smp_0", "smp_1", "drv_0", "drv_1", "smp_2", "smp_3"], newNode: "smp_3", check: "无依赖", action: "新建叶子 smp_3",
+        title: "弹出 units_sold → 种下 smp_3！", meta: "SimpleMetricsQueryNode(units_sold)",
+        points: ["独立原子指标，创建 smp_3（销量）。"],
+        code: `CREATE smp_3 = SimpleMetricsQueryNode(["units_sold"])` },
+      { step: 10, tag: "缓存命中", kind: "CACHE_HIT", pop: "order_lines", pending: ["user_signups", "calendar_order_lines"], built: ["smp_0", "smp_1", "drv_0", "drv_1", "smp_2", "smp_3"], newNode: "smp_0", check: "命中缓存", action: "跳过建点，直接复用 smp_0",
+        title: "弹出用户直接请求的 order_lines → 命中缓存 smp_0！", meta: "Cache Hit → smp_0",
+        points: ["复用 Step 3 已建的 smp_0，这是 smp_0 第 2 次被引用。"],
+        code: `pop: "order_lines" --> CACHE HIT smp_0!` },
+      { step: 11, tag: "缓存命中", kind: "CACHE_HIT", pop: "user_signups", pending: ["calendar_order_lines"], built: ["smp_0", "smp_1", "drv_0", "drv_1", "smp_2", "smp_3"], newNode: "smp_1", check: "命中缓存", action: "跳过建点，直接复用 smp_1",
+        title: "弹出用户直接请求的 user_signups → 命中缓存 smp_1！", meta: "Cache Hit → smp_1",
+        points: ["复用 Step 4 已建的 smp_1，这是 smp_1 第 2 次被引用。"],
+        code: `pop: "user_signups" --> CACHE HIT smp_1!` },
+      { step: 12, tag: "新建原子节点", kind: "BUILD_SIMPLE", pop: "calendar_order_lines", pending: [], built: ["smp_0", "smp_1", "drv_0", "drv_1", "smp_2", "smp_3", "smp_4"], newNode: "smp_4", check: "无依赖", action: "新建叶子 smp_4，栈清空",
+        title: "弹出 calendar_order_lines → 种下 smp_4，栈清空！", meta: "SimpleMetricsQueryNode(calendar_order_lines)",
+        points: ["创建最后一个原子指标 smp_4（日历补零在环节 ② 数据流层才接时间脊，DAG 1 里仍是普通原子叶子）。"],
+        code: `CREATE smp_4 = SimpleMetricsQueryNode(["calendar_order_lines"])\npending: []` },
+      { step: 13, tag: "顶层封口", kind: "BUILD_TOP", pop: "tpl_0", pending: [], built: ["smp_0", "smp_1", "drv_0", "drv_1", "smp_2", "smp_3", "smp_4", "tpl_0"], newNode: "tpl_0", check: "7 路全齐", action: "新建 tpl_0 连 7 条边封口",
+        title: "新建 TopLevelQueryNode (tpl_0) 汇合全部 7 个请求指标 → DAG 1 完工！", meta: "DAG 1 完成：8 节点 · 10 边",
+        points: ["创建顶层节点 tpl_0，按请求顺序连边到 [drv_1, drv_0, smp_2, smp_3, smp_0, smp_1, smp_4]。", "总计 8 节点、10 条依赖边（7 条顶层边 + 3 条派生内部边），准备移交环节 ② 展开成数据流！"],
+        code: `CREATE tpl_0 = TopLevelQueryNode(parents=[drv_1, drv_0, smp_2, smp_3, smp_0, smp_1, smp_4])\nDAG 1 完毕：8 节点 · 10 边` }
+    ];
+
+    const DAG1_META = {
+      smp_0: { label: "smp_0\norder_lines", deps: [], col: 0, row: 0, type: "SimpleMetricsQueryNode", born: 3, metric: "order_lines", formula: "SUM(1)（来自 order_detail，聚合时间 ordered_on）", desc: "原子指标节点：统计订单明细行数。在 DAG 1 中同时被 drv_0（比率分子）与 tpl_0（用户直接请求）引用，共 2 条消费者边。", stage2: "展开为 12 节点订单取数链 → cm_0" },
+      smp_1: { label: "smp_1\nuser_signups", deps: [], col: 1, row: 0, type: "SimpleMetricsQueryNode", born: 4, metric: "user_signups", formula: "SUM(1)（来自 user，聚合时间 registered_on）", desc: "原子指标节点：统计用户注册数。同时被 drv_0（比率分母）与 tpl_0 直接引用，命中缓存 1 次。", stage2: "展开为 6 节点单表链 → cm_1（后续成 cm_8_cte）" },
+      drv_0: { label: "drv_0\norders_per_signup", deps: ["smp_0", "smp_1"], col: 0.5, row: 1, type: "DerivedMetricsQueryNode", born: 5, metric: "orders_per_signup", formula: "order_lines / NULLIF(user_signups, 0)", desc: "多输入比率指标：依赖 smp_0 与 smp_1。同时被 drv_1（注册指数）与 tpl_0 引用，命中缓存 1 次。", stage2: "先经 cao_0 做 FULL OUTER JOIN 对齐，再经 cm_2 算除法（后续成 cm_9_cte）" },
+      drv_1: { label: "drv_1\nsignup_index", deps: ["drv_0"], col: 0.5, row: 2, type: "DerivedMetricsQueryNode", born: 6, metric: "signup_index", formula: "orders_per_signup * 100", desc: "单输入派生指标：仅依赖 drv_0。由于行已在 drv_0 对齐，后续无需 Combine 直接叠一层表达式。", stage2: "直接在 cm_2 外包一层 cm_3" },
+      smp_2: { label: "smp_2\ngross_revenue", deps: [], col: 2, row: 1, type: "SimpleMetricsQueryNode", born: 8, metric: "gross_revenue", formula: "SUM(line_amount)（来自 order_detail，ordered_on）", desc: "原子指标节点：统计订单总收入。数学公式与其他指标无关，故在 DAG 1 独立无边；同源合并推迟到环节 ③。", stage2: "展开为 8 节点订单链 → cm_4（环节 ③ 合并进 cm_15）" },
+      smp_3: { label: "smp_3\nunits_sold", deps: [], col: 3, row: 1, type: "SimpleMetricsQueryNode", born: 9, metric: "units_sold", formula: "SUM(quantity)（来自 order_detail，ordered_on）", desc: "原子指标节点：统计销售件数。在 DAG 1 独立无边，环节 ③ 与收入、订单明细合并为一次扫表。", stage2: "展开为 8 节点订单链 → cm_5（环节 ③ 合并进 cm_15）" },
+      smp_4: { label: "smp_4\ncalendar_orders", deps: [], col: 4, row: 1, type: "SimpleMetricsQueryNode", born: 12, metric: "calendar_order_lines", formula: "COALESCE(SUM(1), 0)（order_detail + mf_time_spine）", desc: "带日历补零的原子指标：在纯公式层仍是没有前置指标依赖的叶子；时间脊 JOIN 在环节 ② 数据流层才展开。", stage2: "展开为 16 节点订单 + 时间脊链 → cm_6" },
+      tpl_0: { label: "tpl_0\n顶层7指标报表", deps: ["drv_1", "drv_0", "smp_2", "smp_3", "smp_0", "smp_1", "smp_4"], col: 2, row: 3, type: "TopLevelQueryNode", born: 13, metric: "全部 7 个请求指标", formula: "按请求顺序汇合 7 路输出", desc: "整张 DAG 1 的唯一根出口节点，连向用户点名的全部 7 个目标节点（其中 3 个节点被共享引用 2 次）。", stage2: "展开为 cao_1（7 路 FULL JOIN）→ obl_0 → wrd_0" }
+    };
+    const METRIC_TO_NODE = { order_lines: "smp_0", user_signups: "smp_1", orders_per_signup: "drv_0", signup_index: "drv_1", gross_revenue: "smp_2", units_sold: "smp_3", calendar_order_lines: "smp_4", tpl_0: "tpl_0" };
+
+    function openNodeDrawer(nodeId) {
+      const m = DAG1_META[nodeId];
+      if (!m) return;
+      const children = Object.entries(DAG1_META).filter(([, v]) => v.deps.includes(nodeId)).map(([k]) => k);
+      document.getElementById("nd-id").textContent = nodeId;
+      document.getElementById("nd-type").textContent = m.type;
+      document.getElementById("nd-title").textContent = m.metric;
+      document.getElementById("nd-jump").textContent = `定位到创建步骤 #${m.born}`;
+      document.getElementById("nd-jump").onclick = () => { closeDrawer(); stopPlay(); goToStep(m.born); };
+      document.getElementById("nd-desc").textContent = m.desc;
+      document.getElementById("nd-formula").textContent = `公式/口径：${m.formula}\n缓存键：MetricQueryElement(metric="${m.metric}", group_by=(region, day, vip), pushdown=east/west&vip)\n下一环节去向：${m.stage2}`;
+      const pBox = document.getElementById("nd-parents");
+      pBox.innerHTML = m.deps.length ? m.deps.map(d => `<button class="btn btn-sm mono" onclick="openNodeDrawer('${d}')">← ${d} (${DAG1_META[d].metric})</button>`).join("") : `<span class="muted">无前置依赖（原子叶子节点）</span>`;
+      const cBox = document.getElementById("nd-children");
+      cBox.innerHTML = children.length ? children.map(c => `<button class="btn btn-sm mono" onclick="openNodeDrawer('${c}')">→ ${c} (${DAG1_META[c].metric})</button>`).join("") : `<span class="muted">无下游节点（顶层出口）</span>`;
+      document.getElementById("drawer-backdrop").classList.add("open");
+      document.getElementById("node-drawer").classList.add("open");
+    }
+    function closeDrawer() {
+      document.getElementById("drawer-backdrop").classList.remove("open");
+      document.getElementById("node-drawer").classList.remove("open");
+    }
+
+    let currentStep = 1, playTimer = null, leftZoom = 0.95, rightZoom = 0.95;
+    function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      if (text !== null) el.textContent = text;
+      return el;
+    }
+
+    function renderLeft(s) {
+      const svg = document.getElementById("left-svg");
+      svg.innerHTML = "";
+      const rawW = 680, rawH = 470;
+      svg.setAttribute("width", Math.round(rawW * leftZoom));
+      svg.setAttribute("height", Math.round(rawH * leftZoom));
+      svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+
+      const cPri = cssVar("--primary"), cWarn = cssVar("--warning"), cSuc = cssVar("--success");
+      const cBorder = cssVar("--border"), cCard = cssVar("--card"), cContent = cssVar("--content"), cFg = cssVar("--fg"), cMuted = cssVar("--muted"), cPriFg = cssVar("--primary-fg");
+
+      svg.appendChild(svgEl("text", { x: 24, y: 28, "font-size": "13", "font-weight": "700", fill: cFg }, "当前弹出处理的指标 (pop)"));
+      svg.appendChild(svgEl("rect", { x: 24, y: 40, width: 255, height: 58, rx: 10, fill: cCard, stroke: s.kind === "CACHE_HIT" ? cSuc : cPri, "stroke-width": "2.6" }));
+      svg.appendChild(svgEl("text", { x: 40, y: 66, "font-size": "14", "font-family": "ui-monospace, monospace", "font-weight": "700", fill: s.kind === "CACHE_HIT" ? cSuc : cPri }, s.pop));
+      svg.appendChild(svgEl("text", { x: 40, y: 86, "font-size": "12", fill: cMuted }, s.tag));
+
+      svg.appendChild(svgEl("text", { x: 24, y: 126, "font-size": "13", "font-weight": "700", fill: cWarn }, `待处理 DFS 栈 pending (${s.pending.length} 项，顶 → 底)`));
+      if (s.pending.length === 0) {
+        svg.appendChild(svgEl("rect", { x: 24, y: 138, width: 255, height: 42, rx: 8, fill: cContent, stroke: cBorder, "stroke-dasharray": "4,3" }));
+        svg.appendChild(svgEl("text", { x: 151, y: 163, "font-size": "12", "text-anchor": "middle", fill: cMuted }, "栈已清空！准备封口 tpl_0"));
+      } else {
+        s.pending.forEach((m, idx) => {
+          const y = 138 + idx * 33;
+          svg.appendChild(svgEl("rect", { x: 24, y, width: 255, height: 27, rx: 6, fill: idx === 0 ? cCard : cContent, stroke: idx === 0 ? cWarn : cBorder, "stroke-width": idx === 0 ? "1.8" : "1" }));
+          svg.appendChild(svgEl("text", { x: 34, y: y + 18, "font-size": "12", "font-family": "ui-monospace, monospace", fill: idx === 0 ? cWarn : cFg }, `${idx === 0 ? "TOP → " : "      "}${m}`));
+        });
+      }
+
+      svg.appendChild(svgEl("text", { x: 318, y: 28, "font-size": "13", "font-weight": "700", fill: cFg }, "7 个请求指标的公式依赖表"));
+      const rules = [
+        { name: "signup_index", desc: "= orders_per_signup * 100", kind: "派生" },
+        { name: "orders_per_signup", desc: "= order_lines / user_signups", kind: "比率" },
+        { name: "order_lines", desc: "order_detail (ordered_on)", kind: "原子" },
+        { name: "user_signups", desc: "user (registered_on)", kind: "原子" },
+        { name: "gross_revenue", desc: "order_detail (ordered_on)", kind: "原子" },
+        { name: "units_sold", desc: "order_detail (ordered_on)", kind: "原子" },
+        { name: "calendar_order_lines", desc: "order_detail + time_spine", kind: "补零" }
+      ];
+      rules.forEach((r, idx) => {
+        const y = 42 + idx * 56;
+        const active = r.name === s.pop;
+        const g = svgEl("g", { class: "svg-node" });
+        g.addEventListener("click", () => openNodeDrawer(METRIC_TO_NODE[r.name]));
+        g.appendChild(svgEl("rect", { x: 318, y, width: 336, height: 46, rx: 8, fill: active ? cCard : cContent, stroke: active ? cPri : cBorder, "stroke-width": active ? "2.4" : "1" }));
+        g.appendChild(svgEl("text", { x: 332, y: y + 19, "font-size": "12", "font-family": "ui-monospace, monospace", "font-weight": "700", fill: active ? cPri : cFg }, r.name));
+        g.appendChild(svgEl("text", { x: 332, y: y + 37, "font-size": "12", fill: cMuted }, r.desc));
+        g.appendChild(svgEl("rect", { x: 604, y: y + 12, width: 40, height: 20, rx: 5, fill: active ? cPri : cCard, stroke: cBorder }));
+        g.appendChild(svgEl("text", { x: 624, y: y + 26, "font-size": "11", "text-anchor": "middle", fill: active ? cPriFg : cMuted }, r.kind));
+        svg.appendChild(g);
+      });
+    }
+
+    function renderRight(s) {
+      const svg = document.getElementById("right-svg");
+      svg.innerHTML = "";
+      const defs = svgEl("defs");
+      const mk = (id, col) => {
+        const m = svgEl("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
+        m.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: col }));
+        return m;
+      };
+      defs.appendChild(mk("arr-norm", cssVar("--muted")));
+      defs.appendChild(mk("arr-pri", cssVar("--primary")));
+      svg.appendChild(defs);
+
+      const rawW = 760, rawH = 440;
+      svg.setAttribute("width", Math.round(rawW * rightZoom));
+      svg.setAttribute("height", Math.round(rawH * rightZoom));
+      svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+
+      const builtSet = new Set(s.built);
+      document.getElementById("right-stats").textContent = `${s.built.length} / 8 节点已生长`;
+      const cPri = cssVar("--primary"), cSuc = cssVar("--success"), cWarn = cssVar("--warning"), cBorder = cssVar("--border"), cCard = cssVar("--card"), cFg = cssVar("--fg"), cMuted = cssVar("--muted"), cPriFg = cssVar("--primary-fg");
+
+      if (s.built.length === 0) {
+        svg.appendChild(svgEl("text", { x: 380, y: 210, "font-size": "14", "text-anchor": "middle", fill: cMuted }, "尚未产出节点（正在压栈等待底层原子依赖就绪…）"));
+        return;
+      }
+
+      const NW = 128, NH = 48;
+      const pos = (id) => ({ x: 36 + DAG1_META[id].col * 144, y: 40 + DAG1_META[id].row * 96 });
+
+      for (const id of s.built) {
+        const to = pos(id);
+        for (const dep of DAG1_META[id].deps) {
+          if (!builtSet.has(dep)) continue;
+          const from = pos(dep);
+          const x1 = from.x + NW / 2, y1 = from.y + NH, x2 = to.x + NW / 2, y2 = to.y, midY = (y1 + y2) / 2;
+          const isNew = id === s.newNode && s.kind !== "CACHE_HIT";
+          svg.appendChild(svgEl("path", {
+            d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
+            fill: "none", stroke: isNew ? cPri : cMuted, "stroke-width": isNew ? "2.6" : "1.6",
+            "marker-end": `url(#${isNew ? "arr-pri" : "arr-norm"})`, class: isNew ? "pulse-edge" : ""
+          }));
+        }
+      }
+
+      for (const id of s.built) {
+        const { x, y } = pos(id);
+        const isFocus = id === s.newNode;
+        const isHit = isFocus && s.kind === "CACHE_HIT";
+        const isDepOfNew = s.newNode && s.kind !== "CACHE_HIT" && DAG1_META[s.newNode].deps.includes(id);
+        const stroke = isHit ? cSuc : (isFocus ? cPri : (isDepOfNew ? cWarn : cBorder));
+        const g = svgEl("g", { class: "svg-node" });
+        g.addEventListener("click", () => openNodeDrawer(id));
+        g.appendChild(svgEl("rect", { x, y, width: NW, height: NH, rx: 8, fill: cCard, stroke, "stroke-width": isFocus || isDepOfNew ? "2.6" : "1.4" }));
+        const lines = DAG1_META[id].label.split("\n");
+        g.appendChild(svgEl("text", { x: x + 10, y: y + 19, "font-size": "12", "font-family": "ui-monospace, monospace", "font-weight": "700", fill: isHit ? cSuc : (isFocus ? cPri : cFg) }, lines[0]));
+        g.appendChild(svgEl("text", { x: x + 10, y: y + 37, "font-size": "12", fill: cMuted }, lines[1]));
+        if (isFocus) {
+          g.appendChild(svgEl("rect", { x: x + NW - 44, y: y - 9, width: 42, height: 16, rx: 4, fill: isHit ? cSuc : cPri }));
+          g.appendChild(svgEl("text", { x: x + NW - 23, y: y + 3, "font-size": "10", "font-weight": "700", "text-anchor": "middle", fill: cPriFg }, isHit ? "HIT" : "NEW"));
+        }
+        svg.appendChild(g);
+      }
+    }
+
+    function buildLedger() {
+      const tb = document.getElementById("ledger-body");
+      tb.innerHTML = "";
+      for (const s of STEPS) {
+        const tr = document.createElement("tr");
+        tr.className = "clickable";
+        tr.onclick = () => { stopPlay(); goToStep(s.step); window.scrollTo({ top: 0, behavior: "smooth" }); };
+        tr.innerHTML = `<td class="mono"><b>#${s.step}</b></td><td class="mono">${s.pop}</td><td>${s.check}</td><td>${s.action}</td><td class="mono">${s.built.length}</td>`;
+        tb.appendChild(tr);
+      }
+    }
+
+    function render() {
+      const s = STEPS[currentStep - 1];
+      document.getElementById("step-counter").textContent = `Step ${currentStep} / ${STEPS.length}`;
+      document.getElementById("step-slider").value = currentStep;
+      document.getElementById("step-tag").textContent = s.tag;
+      document.getElementById("btn-prev").disabled = currentStep === 1;
+      document.getElementById("btn-next").disabled = currentStep === STEPS.length;
+      document.getElementById("cur-id").textContent = `Step ${currentStep}`;
+      const kb = document.getElementById("cur-kind");
+      kb.textContent = s.tag;
+      kb.className = s.kind === "CACHE_HIT" ? "badge badge-success" : (s.kind === "PUSH_DEP" ? "badge badge-warning" : "badge badge-primary");
+      document.getElementById("cur-title").textContent = s.title;
+      document.getElementById("cur-meta").textContent = s.meta;
+      document.getElementById("cur-points").innerHTML = s.points.map(p => `<li>${p}</li>`).join("");
+      document.getElementById("cur-code").textContent = s.code;
+      renderLeft(s);
+      renderRight(s);
+    }
+
+    function goToStep(n) { currentStep = Math.max(1, Math.min(STEPS.length, n)); render(); }
+    function stopPlay() { if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("btn-play").textContent = "▶ 自动播放"; } }
+    function togglePlay() {
+      if (playTimer) stopPlay();
+      else {
+        if (currentStep >= STEPS.length) goToStep(1);
+        document.getElementById("btn-play").textContent = "⏸ 暂停播放";
+        playTimer = setInterval(() => { if (currentStep >= STEPS.length) stopPlay(); else goToStep(currentStep + 1); }, Number(document.getElementById("speed-select").value) || 1400);
+      }
+    }
+
+    document.getElementById("btn-prev").onclick = () => { stopPlay(); goToStep(currentStep - 1); };
+    document.getElementById("btn-next").onclick = () => { stopPlay(); goToStep(currentStep + 1); };
+    document.getElementById("btn-reset").onclick = () => { stopPlay(); goToStep(1); };
+    document.getElementById("btn-play").onclick = togglePlay;
+    document.getElementById("speed-select").onchange = () => { if (playTimer) { stopPlay(); togglePlay(); } };
+    document.getElementById("step-slider").oninput = (e) => { stopPlay(); goToStep(Number(e.target.value)); };
+    document.querySelectorAll(".jump-btn").forEach(b => b.onclick = () => { stopPlay(); goToStep(Number(b.dataset.jump)); });
+    document.getElementById("l-zoom-in").onclick = () => { leftZoom = Math.min(1.5, +(leftZoom + 0.1).toFixed(2)); document.getElementById("l-zoom-label").textContent = Math.round(leftZoom * 100) + "%"; render(); };
+    document.getElementById("l-zoom-out").onclick = () => { leftZoom = Math.max(0.55, +(leftZoom - 0.1).toFixed(2)); document.getElementById("l-zoom-label").textContent = Math.round(leftZoom * 100) + "%"; render(); };
+    document.getElementById("r-zoom-in").onclick = () => { rightZoom = Math.min(1.5, +(rightZoom + 0.1).toFixed(2)); document.getElementById("r-zoom-label").textContent = Math.round(rightZoom * 100) + "%"; render(); };
+    document.getElementById("r-zoom-out").onclick = () => { rightZoom = Math.max(0.55, +(rightZoom - 0.1).toFixed(2)); document.getElementById("r-zoom-label").textContent = Math.round(rightZoom * 100) + "%"; render(); };
+    document.getElementById("btn-theme").onclick = () => { const d = document.documentElement.classList.toggle("dark"); document.getElementById("btn-theme").textContent = d ? "☀️ 浅色" : "🌙 深色"; render(); };
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); else if (e.key === "ArrowRight") { stopPlay(); goToStep(currentStep + 1); } else if (e.key === "ArrowLeft") { stopPlay(); goToStep(currentStep - 1); } else if (e.key === " ") { e.preventDefault(); togglePlay(); } });
+
+    buildLedger();
+    render();
+  </script>
+
+  <!-- Node Detail Slide-over Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop" onclick="closeDrawer()"></div>
+  <aside id="node-drawer" class="drawer" aria-label="节点详情">
+    <div class="drawer-head">
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        <div class="badge-row">
+          <span id="nd-id" class="badge badge-primary mono">smp_0</span>
+          <span id="nd-type" class="badge mono">SimpleMetricsQueryNode</span>
+        </div>
+        <h3 id="nd-title" style="font-size:16px;">order_lines</h3>
+      </div>
+      <button class="btn btn-sm" onclick="closeDrawer()">✕ 关闭</button>
+    </div>
+    <div class="drawer-body">
+      <button id="nd-jump" class="btn btn-primary" style="width:100%;">定位到创建步骤</button>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">节点业务含义与拓扑角色</span>
+        <p id="nd-desc" style="margin:0;font-size:13px;"></p>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">前置依赖节点 (deps / parent_nodes)</span>
+        <div id="nd-parents" class="chip-row"></div>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">下游消费节点 (consumers)</span>
+        <div id="nd-children" class="chip-row"></div>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">公式口径、缓存键与流转去向</span>
+        <pre id="nd-formula" class="code-box"></pre>
+      </div>
+    </div>
+  </aside>
+</body>
+</html>

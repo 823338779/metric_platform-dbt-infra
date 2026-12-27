@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>环节 ③ · 同源扫描合并优化（DAG 2 56 节点 → SOURCE_SCAN → DAG 3 48 节点）</title>
+  <style>
+    :root {
+      --bg: #f8fafc; --card: #ffffff; --content: #f1f5f9;
+      --border: #cbd5e1; --card-border: #e2e8f0;
+      --fg: #0f172a; --muted: #64748b;
+      --primary: #2563eb; --primary-fg: #ffffff;
+      --warning: #d97706; --success: #059669; --danger: #dc2626;
+      --code-fg: #1e293b; --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    html.dark {
+      --bg: #0b1120; --card: #111827; --content: #1e293b;
+      --border: #334155; --card-border: #1f2937;
+      --fg: #f1f5f9; --muted: #94a3b8;
+      --primary: #3b82f6; --primary-fg: #ffffff;
+      --warning: #f59e0b; --success: #10b981; --danger: #ef4444;
+      --code-fg: #e2e8f0; --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.6; }
+    code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1640px; margin: 0 auto; padding: 14px 16px 36px; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+    .top-nav { padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 8px; }
+    .nav-pill { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--content); font-size: 12px; font-weight: 600; }
+    .nav-pill:hover { border-color: var(--primary); }
+    .nav-pill.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .header-card { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+    .header-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--content); }
+    .badge-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .badge-success { background: var(--success); color: var(--primary-fg); border-color: var(--success); }
+    .badge-warning { background: var(--warning); color: var(--primary-fg); border-color: var(--warning); }
+    .badge-danger { background: var(--danger); color: var(--primary-fg); border-color: var(--danger); }
+    h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    h2 { margin: 0; font-size: 15px; font-weight: 700; }
+    h3 { margin: 0; font-size: 14px; font-weight: 700; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--content); color: var(--fg); font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn:hover:not(:disabled) { border-color: var(--primary); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .btn-sm { padding: 4px 9px; font-weight: 500; }
+    .slider-row { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--card-border); }
+    input[type="range"] { flex: 1; accent-color: var(--primary); cursor: pointer; }
+    .jump-bar { display: flex; align-items: center; gap: 8px; overflow-x: auto; white-space: nowrap; }
+    .dual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 1120px) { .dual-grid { grid-template-columns: 1fr; } }
+    .panel { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+    .panel-head { padding: 12px 16px; border-bottom: 1px solid var(--card-border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .panel-viewport { height: 540px; overflow: auto; background: var(--bg); scrollbar-width: thin; }
+    .inspector-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .inspector-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--card-border); }
+    .inspector-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 960px) { .inspector-grid { grid-template-columns: 1fr; } }
+    .sub-box { border-radius: 10px; border: 1px solid var(--border); background: var(--content); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .sub-box-primary { border-color: var(--primary); background: var(--bg); }
+    .points-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    pre.code-box { margin: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--code-fg); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
+    .doc-card { padding: 20px 22px; display: flex; flex-direction: column; gap: 18px; }
+    .doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    .info-box { padding: 14px; border-radius: 10px; border: 1px solid var(--card-border); background: var(--content); display: flex; flex-direction: column; gap: 6px; }
+    .info-box p { margin: 0; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--card-border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; background: var(--content); }
+    tr.clickable:hover { background: var(--content); cursor: pointer; }
+    .svg-node { cursor: pointer; }
+    .svg-node:hover rect { filter: brightness(1.07); }
+    .drawer-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); z-index: 90; display: none; }
+    .drawer-backdrop.open { display: block; }
+    .drawer { position: fixed; top: 0; right: 0; width: min(470px, 94vw); height: 100vh; background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 28px rgba(0,0,0,0.18); z-index: 100; transform: translateX(100%); transition: transform 0.2s ease; display: flex; flex-direction: column; }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head { padding: 14px 16px; border-bottom: 1px solid var(--card-border); display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .drawer-body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+    .drawer-sec { border: 1px solid var(--card-border); background: var(--content); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .drawer-sec-title { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    @keyframes pulseStroke { 0%,100% { stroke-opacity: 1; } 50% { stroke-opacity: 0.35; } }
+    .pulse-edge { animation: pulseStroke 1.3s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <nav class="card top-nav">
+      <div class="nav-links">
+        <a class="nav-pill" href="./01-环节1-指标依赖图构建.html">环节 ① · 指标依赖图 (DAG 1)</a>
+        <a class="nav-pill" href="./02-环节2-数据流展开.html">环节 ② · 数据流展开 (DAG 2)</a>
+        <a class="nav-pill active" href="./03-环节3-同源扫描合并优化.html">环节 ③ · 同源合并 (DAG 3)</a>
+        <a class="nav-pill" href="./04-环节4-SqlPlan构建与优化渲染.html">环节 ④ · SqlPlan 与 O5 渲染</a>
+      </div>
+      <div class="controls">
+        <a class="btn btn-sm" href="./case-10-no-scan.sql" target="_blank">未优化 SQL (397行) ↗</a>
+        <a class="btn btn-sm" href="./case-10.sql" target="_blank">优化后 SQL (337行) ↗</a>
+        <button id="btn-theme" class="btn btn-sm">🌙 深色</button>
+      </div>
+    </nav>
+
+    <header class="card header-card">
+      <div class="header-top">
+        <div>
+          <div class="badge-row" style="margin-bottom: 4px;">
+            <span class="badge badge-primary">环节 ③ 独立解析页 · 全量双图无压缩</span>
+            <span class="mono muted">source_scan_optimizer.py + cm_branch_combiner.py</span>
+          </div>
+          <h1><code>SOURCE_SCAN</code> 同源扫描合并：DAG 2 (56 节点 · 7 路) → DAG 3 (48 节点 · 5 路)</h1>
+        </div>
+        <div class="controls">
+          <button id="btn-prev" class="btn">← 上一步</button>
+          <button id="btn-play" class="btn btn-primary">▶ 自动播放</button>
+          <button id="btn-next" class="btn">下一步 →</button>
+          <button id="btn-reset" class="btn">重置</button>
+          <select id="speed-select" class="btn">
+            <option value="2200">慢速 (2.2s)</option>
+            <option value="1400" selected>中速 (1.4s)</option>
+            <option value="750">快速 (0.75s)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="slider-row">
+        <span id="step-counter" class="mono" style="font-size: 12px; font-weight: 700; color: var(--primary); min-width: 82px;">Step 1 / 10</span>
+        <input id="step-slider" type="range" min="1" max="10" value="1" />
+        <span id="step-tag" class="badge">内层 cao_0</span>
+      </div>
+
+      <div class="jump-bar">
+        <span class="muted">关键轮次：</span>
+        <button data-jump="2" class="btn btn-sm jump-btn">#2 跨表拦截 (jso_0 vs ctr_1)</button>
+        <button data-jump="4" class="btn btn-sm jump-btn">#4 Combine 拦截</button>
+        <button data-jump="5" class="btn btn-sm jump-btn">#5 收入 cm_11 入池</button>
+        <button data-jump="6" class="btn btn-sm jump-btn">#6 合并① → cm_14</button>
+        <button data-jump="7" class="btn btn-sm jump-btn">#7 合并② → cm_15 (三合一)</button>
+        <button data-jump="9" class="btn btn-sm jump-btn">#9 时间脊拦截 (wcc_7 vs jts_0)</button>
+        <button data-jump="10" class="btn btn-sm jump-btn">#10 DAG 3 完工 (48 节点)</button>
+        <span class="muted" style="margin-left: auto;">快捷键：← / → 步进，Space 播放/暂停</span>
+      </div>
+    </header>
+
+    <div class="dual-grid">
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <h2>① 左侧：优化前 DAG 2 全量 56 节点（定位配对/拦截点）</h2>
+            <div class="muted">蓝色/绿色 = 参与配对的原始分支；红色 = 锁步比较中被拦截的具体冲突节点。</div>
+          </div>
+          <div class="controls">
+            <button id="l-zoom-out" class="btn btn-sm">−</button>
+            <span id="l-zoom-label" class="mono" style="font-size: 12px; min-width: 38px; text-align: center;">70%</span>
+            <button id="l-zoom-in" class="btn btn-sm">+</button>
+          </div>
+        </div>
+        <div id="left-viewport" class="panel-viewport"><svg id="left-svg" style="display: block;"></svg></div>
+      </section>
+
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <div class="badge-row">
+              <h2>② 右侧：优化后 DAG 3 全量 48 节点逐步生长与合并</h2>
+              <span id="right-stats" class="badge mono">12 / 48 节点</span>
+            </div>
+            <div class="muted">零压缩展示每个重写后的节点；观察 8 节点主干从 <code>cm_11 → cm_14 → cm_15</code> 原地合并！</div>
+          </div>
+          <div class="controls">
+            <button id="r-zoom-out" class="btn btn-sm">−</button>
+            <span id="r-zoom-label" class="mono" style="font-size: 12px; min-width: 38px; text-align: center;">74%</span>
+            <button id="r-zoom-in" class="btn btn-sm">+</button>
+          </div>
+        </div>
+        <div id="right-viewport" class="panel-viewport"><svg id="right-svg" style="display: block;"></svg></div>
+      </section>
+    </div>
+
+    <section class="card inspector-card">
+      <div class="inspector-head">
+        <div class="badge-row">
+          <span id="cur-id" class="badge badge-primary mono">Step 1</span>
+          <span id="cur-kind" class="badge">入池</span>
+          <h3 id="cur-title">标题</h3>
+        </div>
+        <span id="cur-meta" class="mono muted"></span>
+      </div>
+      <div class="inspector-grid">
+        <div class="sub-box sub-box-primary">
+          <span style="font-size: 12px; font-weight: 700; color: var(--primary);">本轮配对/合并原理解析：</span>
+          <ul id="cur-points" class="points-list"></ul>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0;">
+          <span style="font-size: 12px; font-weight: 700; color: var(--success);">真实配对日志 & 候选池状态</span>
+          <pre id="cur-code" class="code-box"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="card doc-card">
+      <div>
+        <h2>本环节拓扑图处理深度解析：双指针锁步配对与局部合并边界</h2>
+        <div class="muted">核心源码：<code>SourceScanOptimizer</code>（外层贪心框架）+ <code>ComputeMetricsBranchCombiner</code>（双子树锁步比对器）</div>
+      </div>
+
+      <div class="doc-grid">
+        <div class="info-box">
+          <h3>1. 外层贪心算法（<code>SourceScanOptimizer</code>）</h3>
+          <p>后序遍历遇到每个 <code>CombineAggregatedOutputsNode</code> 时，维护候选列表 <code>combined_branches</code>。每来一个兄弟分支 <code>right_branch</code>，依次尝试与列表里已有的 <code>left_branch</code> 合并：成功就地替换，全失败则追加进列表。</p>
+        </div>
+        <div class="info-box">
+          <h3>2. 内层双指针锁步比对（<code>BranchCombiner</code>）</h3>
+          <p>同时站在左右两棵分支的末端 <code>ComputeMetricsNode</code>，<strong>同步向各自的 <code>parent_nodes</code> 递归逐层比对</strong>：一旦遇到节点类型不同、父节点数量不等（如 <code>jso_0</code> 2父 vs <code>ctr_1</code> 1父）、WHERE 或 JOIN 条件不同，立刻拦截返回 <code>None</code>。</p>
+        </div>
+        <div class="info-box">
+          <h3>3. 为什么恰好净减 8 个节点（56 → 48）？</h3>
+          <p>3 条订单链（各 8 节点）合成 1 条新主干 <code>cm_15</code>（+8 节点），原先独属顶层的 <code>cm_4</code> 和 <code>cm_5</code> 消失（-16 节点）；但 <code>cm_7</code>（原 <code>cm_0</code>）仍被内层比率 <code>cao_2</code> 引用（局部优化器不跨 Combine 改写），故净变化 <strong>-16 + 8 = -8 节点（56→48）</strong>，边数 <strong>65→54</strong>！</p>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto;">
+        <h3 style="margin-bottom: 8px;">各类节点的合并兼容判定规则</h3>
+        <table>
+          <thead><tr><th>节点类型</th><th>兼容判定条件</th><th>合并后的新节点做法</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">任意节点</td><td>类型相同且 <code>len(parent_nodes)</code> 相等</td><td>不等立即返回 <code>None</code>（拦截）</td></tr>
+            <tr><td class="mono">ReadSqlSource / MetricTime</td><td>同源表、同聚合时间维度</td><td>直接共享同一节点</td></tr>
+            <tr><td class="mono">ConstrainTimeRange / WhereFilter</td><td>日期范围 / WHERE 表达式完全等价</td><td>保留一份过滤</td></tr>
+            <tr><td class="mono">JoinOnEntitiesNode</td><td>左右父分支兼容且实体 JOIN 描述一致</td><td>合并为一次 <code>LEFT OUTER JOIN</code></td></tr>
+            <tr><td class="mono">SelectorNode</td><td>维度/时间/实体一致，<strong>允许指标输入不同</strong></td><td><strong>求并集</strong>（如 4 列 + 4 列 → 6 列）</td></tr>
+            <tr><td class="mono">AggregateSimpleMetricInputs</td><td>GROUP BY 分组键一致，<strong>允许指标不同</strong></td><td><strong>同层算出多个 SUM</strong></td></tr>
+            <tr><td class="mono">ComputeMetricsNode</td><td>父节点已合并且无别名/过滤冲突</td><td>合并 <code>metric_specs</code>（如 <code>cm_15</code> 输出 3 指标）</td></tr>
+            <tr><td class="mono">CombineAggregatedOutputs</td><td>当前优化器暂不跨 Combine 合并</td><td>直接拦截返回 <code>None</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // Full 56 nodes of DAG 2 (Left)
+    const DAG2 = [
+      { id: "rss_10001", short: "Read order", col: 2, row: 0, parents: [], grp: "src" },
+      { id: "sma_10001", short: "MT ordered", col: 2, row: 1, parents: ["rss_10001"], grp: "src" },
+      { id: "rss_10004", short: "Read user", col: 4, row: 0, parents: [], grp: "src" },
+      { id: "sma_10002", short: "MT reg", col: 4, row: 1, parents: ["rss_10004"], grp: "src" },
+      { id: "ctr_0", short: "Time 1/1~7", col: 0, row: 2, parents: ["sma_10001"], grp: "cm_0" },
+      { id: "pfe_0", short: "Select 3列", col: 1, row: 2, parents: ["sma_10002"], grp: "cm_0" },
+      { id: "jso_0", short: "LEFT JOIN", col: 0, row: 3, parents: ["ctr_0", "pfe_0"], grp: "cm_0" },
+      { id: "pfe_1", short: "Select 4列", col: 0, row: 4, parents: ["jso_0"], grp: "cm_0" },
+      { id: "wcc_0", short: "WHERE", col: 0, row: 5, parents: ["pfe_1"], grp: "cm_0" },
+      { id: "pfe_2", short: "Select 4列", col: 0, row: 6, parents: ["wcc_0"], grp: "cm_0" },
+      { id: "am_0", short: "SUM(lines)", col: 0, row: 7, parents: ["pfe_2"], grp: "cm_0" },
+      { id: "cm_0", short: "order_lines", col: 0, row: 8, parents: ["am_0"], grp: "cm_0" },
+
+      { id: "ctr_1", short: "Time 1/1~7", col: 2, row: 3, parents: ["sma_10002"], grp: "cm_1" },
+      { id: "pfe_3", short: "Select 4列", col: 2, row: 4, parents: ["ctr_1"], grp: "cm_1" },
+      { id: "wcc_1", short: "WHERE", col: 2, row: 5, parents: ["pfe_3"], grp: "cm_1" },
+      { id: "pfe_4", short: "Select 4列", col: 2, row: 6, parents: ["wcc_1"], grp: "cm_1" },
+      { id: "am_1", short: "SUM(signups)", col: 2, row: 7, parents: ["pfe_4"], grp: "cm_1" },
+      { id: "cm_1", short: "user_signups", col: 2, row: 8, parents: ["am_1"], grp: "cm_1" },
+
+      { id: "cao_0", short: "FULL JOIN", col: 1, row: 9, parents: ["cm_0", "cm_1"], grp: "cm_2" },
+      { id: "cm_2", short: "ratio", col: 1, row: 10, parents: ["cao_0"], grp: "cm_2" },
+      { id: "cm_3", short: "signup_idx", col: 1, row: 11, parents: ["cm_2"], grp: "cm_3" },
+
+      { id: "ctr_2", short: "Time 1/1~7", col: 3, row: 2, parents: ["sma_10001"], grp: "cm_4", warn: true },
+      { id: "pfe_5", short: "Select 3列", col: 4, row: 2, parents: ["sma_10002"], grp: "cm_4", warn: true },
+      { id: "jso_1", short: "LEFT JOIN", col: 3, row: 3, parents: ["ctr_2", "pfe_5"], grp: "cm_4", warn: true },
+      { id: "pfe_6", short: "Select 4列", col: 3, row: 4, parents: ["jso_1"], grp: "cm_4", warn: true },
+      { id: "wcc_2", short: "WHERE", col: 3, row: 5, parents: ["pfe_6"], grp: "cm_4", warn: true },
+      { id: "pfe_7", short: "Select 4列", col: 3, row: 6, parents: ["wcc_2"], grp: "cm_4", warn: true },
+      { id: "am_2", short: "SUM(rev)", col: 3, row: 7, parents: ["pfe_7"], grp: "cm_4", warn: true },
+      { id: "cm_4", short: "gross_rev", col: 3, row: 8, parents: ["am_2"], grp: "cm_4", warn: true },
+
+      { id: "ctr_3", short: "Time 1/1~7", col: 5, row: 2, parents: ["sma_10001"], grp: "cm_5", warn: true },
+      { id: "pfe_8", short: "Select 3列", col: 6, row: 2, parents: ["sma_10002"], grp: "cm_5", warn: true },
+      { id: "jso_2", short: "LEFT JOIN", col: 5, row: 3, parents: ["ctr_3", "pfe_8"], grp: "cm_5", warn: true },
+      { id: "pfe_9", short: "Select 4列", col: 5, row: 4, parents: ["jso_2"], grp: "cm_5", warn: true },
+      { id: "wcc_3", short: "WHERE", col: 5, row: 5, parents: ["pfe_9"], grp: "cm_5", warn: true },
+      { id: "pfe_10", short: "Select 4列", col: 5, row: 6, parents: ["wcc_3"], grp: "cm_5", warn: true },
+      { id: "am_3", short: "SUM(units)", col: 5, row: 7, parents: ["pfe_10"], grp: "cm_5", warn: true },
+      { id: "cm_5", short: "units_sold", col: 5, row: 8, parents: ["am_3"], grp: "cm_5", warn: true },
+
+      { id: "ctr_4", short: "Time 1/1~7", col: 7, row: 2, parents: ["sma_10001"], grp: "cm_6" },
+      { id: "pfe_11", short: "Select 3列", col: 8, row: 2, parents: ["sma_10002"], grp: "cm_6" },
+      { id: "jso_3", short: "LEFT JOIN", col: 7, row: 3, parents: ["ctr_4", "pfe_11"], grp: "cm_6" },
+      { id: "pfe_12", short: "Select 4列", col: 7, row: 4, parents: ["jso_3"], grp: "cm_6" },
+      { id: "wcc_4", short: "WHERE", col: 7, row: 5, parents: ["pfe_12"], grp: "cm_6" },
+      { id: "pfe_13", short: "Select 4列", col: 7, row: 6, parents: ["wcc_4"], grp: "cm_6" },
+      { id: "am_4", short: "SUM(cal)", col: 7, row: 7, parents: ["pfe_13"], grp: "cm_6" },
+      { id: "rss_10000", short: "Read spine", col: 9, row: 0, parents: [], grp: "cm_6" },
+      { id: "as_0", short: "Alias mt", col: 9, row: 1, parents: ["rss_10000"], grp: "cm_6" },
+      { id: "pfe_14", short: "Select mt", col: 9, row: 2, parents: ["as_0"], grp: "cm_6" },
+      { id: "ctr_5", short: "Time 1/1~7", col: 9, row: 3, parents: ["pfe_14"], grp: "cm_6" },
+      { id: "pfe_15", short: "Select mt", col: 9, row: 4, parents: ["ctr_5"], grp: "cm_6" },
+      { id: "jts_0", short: "Spine JOIN", col: 8, row: 8, parents: ["am_4", "pfe_15"], grp: "cm_6" },
+      { id: "ctr_6", short: "Time 1/1~7", col: 8, row: 9, parents: ["jts_0"], grp: "cm_6" },
+      { id: "wcc_5", short: "WHERE", col: 8, row: 10, parents: ["ctr_6"], grp: "cm_6" },
+      { id: "cm_6", short: "cal_orders", col: 8, row: 11, parents: ["wcc_5"], grp: "cm_6" },
+
+      { id: "cao_1", short: "7路 FULL JOIN", col: 4, row: 12, parents: ["cm_3", "cm_2", "cm_4", "cm_5", "cm_0", "cm_1", "cm_6"], grp: "sink" },
+      { id: "obl_0", short: "Top 20", col: 4, row: 13, parents: ["cao_1"], grp: "sink" },
+      { id: "wrd_0", short: "WriteDataTable", col: 4, row: 14, parents: ["obl_0"], grp: "sink" }
+    ];
+    const dag2ById = Object.fromEntries(DAG2.map(n => [n.id, n]));
+
+    // Full 48 nodes of DAG 3 (Right, dynamically built round by round, with in-place merge evolution cm_11 -> cm_14 -> cm_15!)
+    function getDag3Nodes(step) {
+      const nodes = [];
+      // Step >= 1: sources + cm_7 (order_lines, 12 nodes)
+      nodes.push(
+        { id: "rss_10001", short: "Read order", col: 2, row: 0, parents: [], born: 1, isSrc: true },
+        { id: "sma_10001", short: "MT ordered", col: 2, row: 1, parents: ["rss_10001"], born: 1, isSrc: true },
+        { id: "rss_10004", short: "Read user", col: 4, row: 0, parents: [], born: 1, isSrc: true },
+        { id: "sma_10002", short: "MT reg", col: 4, row: 1, parents: ["rss_10004"], born: 1, isSrc: true },
+        { id: "ctr_0", short: "Time 1/1~7", col: 0, row: 2, parents: ["sma_10001"], born: 1 },
+        { id: "pfe_0", short: "Select 3列", col: 1, row: 2, parents: ["sma_10002"], born: 1 },
+        { id: "jso_0", short: "LEFT JOIN", col: 0, row: 3, parents: ["ctr_0", "pfe_0"], born: 1 },
+        { id: "pfe_1", short: "Select 4列", col: 0, row: 4, parents: ["jso_0"], born: 1 },
+        { id: "wcc_0", short: "WHERE", col: 0, row: 5, parents: ["pfe_1"], born: 1 },
+        { id: "pfe_2", short: "Select 4列", col: 0, row: 6, parents: ["wcc_0"], born: 1 },
+        { id: "am_0", short: "SUM(lines)", col: 0, row: 7, parents: ["pfe_2"], born: 1 },
+        { id: "cm_7", short: "order_lines", col: 0, row: 8, parents: ["am_0"], born: 1 }
+      );
+      if (step >= 2) {
+        nodes.push(
+          { id: "ctr_1", short: "Time 1/1~7", col: 2, row: 3, parents: ["sma_10002"], born: 2 },
+          { id: "pfe_3", short: "Select 4列", col: 2, row: 4, parents: ["ctr_1"], born: 2 },
+          { id: "wcc_1", short: "WHERE", col: 2, row: 5, parents: ["pfe_3"], born: 2 },
+          { id: "pfe_4", short: "Select 4列", col: 2, row: 6, parents: ["wcc_1"], born: 2 },
+          { id: "am_1", short: "SUM(signups)", col: 2, row: 7, parents: ["pfe_4"], born: 2 },
+          { id: "cm_8", short: "user_signups", col: 2, row: 8, parents: ["am_1"], born: 2 },
+          { id: "cao_2", short: "FULL JOIN", col: 1, row: 9, parents: ["cm_7", "cm_8"], born: 2 }
+        );
+      }
+      if (step >= 3) nodes.push({ id: "cm_9", short: "ratio", col: 1, row: 10, parents: ["cao_2"], born: 3 });
+      if (step >= 3) nodes.push({ id: "cm_10", short: "signup_idx", col: 1, row: 11, parents: ["cm_9"], born: 3 });
+
+      // Step 5 -> cm_11 (1 SUM); Step 6 -> merged cm_14 (2 SUMs); Step >= 7 -> merged cm_15 (3 SUMs)!
+      if (step >= 5) {
+        const isM1 = step === 6, isM2 = step >= 7;
+        const mBorn = step === 5 ? 5 : (step === 6 ? 6 : 7);
+        const ids = isM2
+          ? ["ctr_8", "pfe_19", "jso_5", "pfe_20", "wcc_7", "pfe_21", "am_6", "cm_15"]
+          : (isM1 ? ["ctr_7", "pfe_16", "jso_4", "pfe_17", "wcc_6", "pfe_18", "am_5", "cm_14"]
+                  : ["ctr_2", "pfe_5", "jso_1", "pfe_6", "wcc_2", "pfe_7", "am_2", "cm_11"]);
+        const sumLbl = isM2 ? "3x SUM ★" : (isM1 ? "2x SUM ★" : "SUM(rev)");
+        const cmLbl = isM2 ? "rev+units+lines" : (isM1 ? "rev+units" : "gross_rev");
+        const selLbl = isM2 ? "Select 6列" : (isM1 ? "Select 5列" : "Select 4列");
+        nodes.push(
+          { id: ids[0], short: "Time 1/1~7", col: 3, row: 2, parents: ["sma_10001"], born: mBorn, merged: isM1 || isM2 },
+          { id: ids[1], short: "Select 3列", col: 4, row: 2, parents: ["sma_10002"], born: mBorn, merged: isM1 || isM2 },
+          { id: ids[2], short: "LEFT JOIN", col: 3, row: 3, parents: [ids[0], ids[1]], born: mBorn, merged: isM1 || isM2 },
+          { id: ids[3], short: selLbl, col: 3, row: 4, parents: [ids[2]], born: mBorn, merged: isM1 || isM2 },
+          { id: ids[4], short: "WHERE", col: 3, row: 5, parents: [ids[3]], born: mBorn, merged: isM1 || isM2 },
+          { id: ids[5], short: selLbl, col: 3, row: 6, parents: [ids[4]], born: mBorn, merged: isM1 || isM2 },
+          { id: ids[6], short: sumLbl, col: 3, row: 7, parents: [ids[5]], born: mBorn, merged: isM1 || isM2 },
+          { id: ids[7], short: cmLbl, col: 3, row: 8, parents: [ids[6]], born: mBorn, merged: isM1 || isM2 }
+        );
+      }
+
+      if (step >= 9) {
+        nodes.push(
+          { id: "ctr_4", short: "Time 1/1~7", col: 5, row: 2, parents: ["sma_10001"], born: 9 },
+          { id: "pfe_11", short: "Select 3列", col: 6, row: 2, parents: ["sma_10002"], born: 9 },
+          { id: "jso_3", short: "LEFT JOIN", col: 5, row: 3, parents: ["ctr_4", "pfe_11"], born: 9 },
+          { id: "pfe_12", short: "Select 4列", col: 5, row: 4, parents: ["jso_3"], born: 9 },
+          { id: "wcc_4", short: "WHERE", col: 5, row: 5, parents: ["pfe_12"], born: 9 },
+          { id: "pfe_13", short: "Select 4列", col: 5, row: 6, parents: ["wcc_4"], born: 9 },
+          { id: "am_4", short: "SUM(cal)", col: 5, row: 7, parents: ["pfe_13"], born: 9 },
+          { id: "rss_10000", short: "Read spine", col: 7, row: 0, parents: [], born: 9, isSrc: true },
+          { id: "as_0", short: "Alias mt", col: 7, row: 1, parents: ["rss_10000"], born: 9 },
+          { id: "pfe_14", short: "Select mt", col: 7, row: 2, parents: ["as_0"], born: 9 },
+          { id: "ctr_5", short: "Time 1/1~7", col: 7, row: 3, parents: ["pfe_14"], born: 9 },
+          { id: "pfe_15", short: "Select mt", col: 7, row: 4, parents: ["ctr_5"], born: 9 },
+          { id: "jts_0", short: "Spine JOIN", col: 6, row: 8, parents: ["am_4", "pfe_15"], born: 9 },
+          { id: "ctr_6", short: "Time 1/1~7", col: 6, row: 9, parents: ["jts_0"], born: 9 },
+          { id: "wcc_5", short: "WHERE", col: 6, row: 10, parents: ["ctr_6"], born: 9 },
+          { id: "cm_13", short: "cal_orders", col: 6, row: 11, parents: ["wcc_5"], born: 9 }
+        );
+      }
+
+      if (step >= 10) {
+        nodes.push(
+          { id: "cao_3", short: "5路 FULL JOIN", col: 3, row: 12, parents: ["cm_10", "cm_9", "cm_15", "cm_8", "cm_13"], born: 10 },
+          { id: "obl_1", short: "Top 20", col: 3, row: 13, parents: ["cao_3"], born: 10 },
+          { id: "wrd_1", short: "WriteDataTable", col: 3, row: 14, parents: ["obl_1"], born: 10 }
+        );
+      }
+      return nodes;
+    }
+
+    const STEPS = [
+      { step: 1, tag: "内层入池", kind: "ADD", leftGrps: ["cm_0"], leftBlock: [], rightFocus: "cm_7",
+        title: "先优化内层 cao_0：分子分支 cm_0 重写为 cm_7 进入候选池", meta: "Round 1 · group=cao_0",
+        points: ["优化器后序递归，先进入比率内部的 cao_0。", "第 1 条分支 cm_7 (order_lines) 直接进入 cao_0 候选池，右侧长出 12 个基础与分子节点。"],
+        code: `group = cao_0\ncandidates = [cm_7 (order_lines)]` },
+      { step: 2, tag: "拦截 BLOCK", kind: "BLOCK", leftGrps: ["cm_0", "cm_1"], leftBlock: ["jso_0", "ctr_1"], rightFocus: "cao_2",
+        title: "cao_0 分母 cm_8 尝试与 cm_7 合并 → 在 jso_0 vs ctr_1 拦截！", meta: "Round 2 · parent counts are unequal",
+        points: ["双指针从末端同步向上比对，走到 jso_0 (2父: 订单+用户) vs ctr_1 (1父: 用户) 时父节点数不等，立即拦截！", "内层 cao_0 保持 2 路，重建为 cao_2(cm_7, cm_8)。"],
+        code: `ATTEMPT: merge(cm_7, cm_8)\n  BLOCKED at jso_0 (2 parents) vs ctr_1 (1 parent)\nRESULT: cao_2(cm_7, cm_8)` },
+      { step: 3, tag: "顶层入池", kind: "ADD", leftGrps: ["cm_3"], leftBlock: [], rightFocus: "cm_10",
+        title: "回到顶层 cao_1：派生链 cm_9 → cm_10 进入顶层候选池", meta: "Round 3 · group=cao_1",
+        points: ["顶层 7 路兄弟分支逐一贪心尝试合并，第 1 路 cm_10 (signup_index) 入池。"],
+        code: `group = cao_1\ncandidates = [cm_10]` },
+      { step: 4, tag: "拦截 BLOCK", kind: "BLOCK", leftGrps: ["cm_2", "cm_3"], leftBlock: ["cao_0", "cm_2"], rightFocus: "cm_9",
+        title: "第 2 路 cm_9 (orders_per_signup) vs cm_10 → 遇 Combine 拦截", meta: "Round 4 · CombineAggregatedOutputsNode not handled",
+        points: ["锁步比对遇到 CombineAggregatedOutputsNode (cao_2)，优化器暂不跨 Combine 合并，保留为独立第 2 路。"],
+        code: `ATTEMPT: merge(cm_10, cm_9)\n  BLOCKED: right node is CombineAggregatedOutputsNode\ncandidates = [cm_10, cm_9]` },
+      { step: 5, tag: "拦截入池", kind: "BLOCK", leftGrps: ["cm_4"], leftBlock: ["cao_0", "pfe_7", "am_2"], rightFocus: "cm_11",
+        title: "第 3 路 cm_11 (收入) 与 cm_10 / cm_9 均拦截 → 入池成为订单合并锚点", meta: "Round 5 · cao_2 vs pfe_7 / am_2",
+        points: ["收入链与两条派生链结构不同，拦截后以 8 节点完整形态 cm_11 (SUM rev) 落入右侧候选池。"],
+        code: `ATTEMPT: cm_10 vs cm_11 -> BLOCKED (cao_2 vs pfe_7)\nATTEMPT: cm_9  vs cm_11 -> BLOCKED (cao_2 vs am_2)\ncandidates = [cm_10, cm_9, cm_11]` },
+      { step: 6, tag: "合并成功 ①", kind: "MERGE", leftGrps: ["cm_4", "cm_5"], leftBlock: [], rightFocus: "cm_14",
+        title: "第 4 路 cm_12 (销量) 与 cm_11 (收入) 逐层全等 ⇒ 合并为 cm_14 (2x SUM)！", meta: "Round 6 · MERGE SUCCESS cm_11 + cm_12 → cm_14",
+        points: ["双指针锁步一路比对到 sma_10001 和 sma_10002：读源、日期、LEFT JOIN、WHERE、GROUP BY 全部一致！", "观察右侧第 4 列：原来的 8 节点 cm_11 原地升级为绿色 cm_14（Selector 并集 5 列，am_5 同时算 2 个 SUM），原本的 cm_5 链直接省掉！"],
+        code: `ATTEMPT: merge(cm_11, cm_12) ==> SUCCESS → cm_14!\n  Selector: 4列 + 4列 → 5列\n  Aggregate: SUM(__gross_revenue), SUM(__units_sold)\ncandidates = [cm_10, cm_9, cm_14]` },
+      { step: 7, tag: "合并成功 ②", kind: "MERGE", leftGrps: ["cm_4", "cm_5", "cm_0"], leftBlock: [], rightFocus: "cm_15",
+        title: "第 5 路 cm_7 (订单明细) 与 cm_14 再次合并 ⇒ 三合一主干 cm_15 (3x SUM)！", meta: "Round 7 · MERGE SUCCESS cm_14 + cm_7 → cm_15",
+        points: ["观察右侧第 4 列再次原地升级为三合一主干 cm_15（ctr_8 / pfe_19 → jso_5 → pfe_20 → wcc_7 → pfe_21 → am_6 → cm_15），单次扫表同时输出 3 个指标！", "注意左侧第 1 列的 cm_7 仍留在 cao_2 里没有被跨层删掉，所以总节点数是 56 → 48（净减 8 个节点）。"],
+        code: `ATTEMPT: merge(cm_14, cm_7) ==> SUCCESS → cm_15!\n  Selector: 6列 (__gross_revenue, __units_sold, __order_lines + 3 dims)\n  Aggregate: 3x SUM in single GROUP BY!\ncandidates = [cm_10, cm_9, cm_15]` },
+      { step: 8, tag: "拦截 BLOCK", kind: "BLOCK", leftGrps: ["cm_1"], leftBlock: ["ctr_1"], rightFocus: "cm_8",
+        title: "第 6 路 cm_8 (注册数) 与三合一主干 cm_15 在 jso_5 vs ctr_1 拦截 → 复用 cm_8", meta: "Round 8 · parent counts are unequal",
+        points: ["user_signups 主表是 user，与订单主干 cm_15 不同源，保留为顶层第 4 路（直接复用已有 cm_8）。"],
+        code: `ATTEMPT: merge(cm_15, cm_8) -> BLOCKED (jso_5 vs ctr_1)\ncandidates = [cm_10, cm_9, cm_15, cm_8]` },
+      { step: 9, tag: "拦截 BLOCK", kind: "BLOCK", leftGrps: ["cm_6"], leftBlock: ["jts_0"], rightFocus: "cm_13",
+        title: "第 7 路 cm_13 (日历订单) 含时间脊 jts_0 → 与全部 4 路拦截，独立保留", meta: "Round 9 · wcc_7 vs jts_0",
+        points: ["虽然底层也是订单表，但聚合后多接了时间脊 jts_0 (2父) 和二次过滤，锁步比较在 wcc_7 vs jts_0 拦截！", "右侧长出完整的 16 节点日历补零支路 cm_13，成为顶层第 5 路。"],
+        code: `ATTEMPT: merge(cm_15, cm_13) -> BLOCKED (wcc_7 vs jts_0)\ncandidates = [cm_10, cm_9, cm_15, cm_8, cm_13]` },
+      { step: 10, tag: "DAG 3 完工", kind: "DONE", leftGrps: ["sink"], leftBlock: [], rightFocus: "wrd_1",
+        title: "重建出口 cao_3 → obl_1 → wrd_1：DAG 3 全部 48 节点完工！", meta: "56→48 节点 | 65→54 边 | 7→5 路 | SQL 397→337 行",
+        points: ["顶层 7 路 FULL OUTER JOIN 精简为 5 路：cao_3([cm_10, cm_9, cm_15, cm_8, cm_13]) → obl_1 → wrd_1。", "点击顶部『环节 ④』，即可把这张 48 节点的 DAG 3 一步步转成 SqlPlan 与最终 SQL！"],
+        code: `cao_3 = CombineAggregatedOutputsNode([cm_10, cm_9, cm_15, cm_8, cm_13])\nobl_1 = OrderByLimitNode(cao_3, limit=20)\nwrd_1 = WriteToResultDataTableNode(obl_1)\n总计: 48 节点 · 54 条边` }
+    ];
+
+    let currentStep = 1, playTimer = null, leftZoom = 0.70, rightZoom = 0.74;
+    function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      if (text !== null) el.textContent = text;
+      return el;
+    }
+
+    function renderLeft(s, autoScroll = true) {
+      const svg = document.getElementById("left-svg");
+      svg.innerHTML = "";
+      const NW = 114, NH = 38, CG = 132, RG = 58, PX = 20, PY = 20;
+      const pos = (n) => ({ x: PX + n.col * CG, y: PY + n.row * RG });
+      const rawW = PX * 2 + 10 * CG, rawH = PY * 2 + 15 * RG;
+      svg.setAttribute("width", Math.round(rawW * leftZoom));
+      svg.setAttribute("height", Math.round(rawH * leftZoom));
+      svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+
+      const cPri = cssVar("--primary"), cSuc = cssVar("--success"), cWarn = cssVar("--warning"), cDan = cssVar("--danger"), cBorder = cssVar("--border"), cCard = cssVar("--card"), cContent = cssVar("--content"), cFg = cssVar("--fg"), cMuted = cssVar("--muted");
+      const grpSet = new Set(s.leftGrps), blkSet = new Set(s.leftBlock);
+
+      for (const n of DAG2) {
+        const to = pos(n);
+        const hi = grpSet.has(n.grp);
+        for (const pid of n.parents) {
+          const p = dag2ById[pid], from = pos(p);
+          const x1 = from.x + NW / 2, y1 = from.y + NH, x2 = to.x + NW / 2, y2 = to.y, midY = (y1 + y2) / 2;
+          svg.appendChild(svgEl("path", { d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`, fill: "none", stroke: hi ? (s.kind === "MERGE" ? cSuc : cPri) : cBorder, "stroke-width": hi ? "2" : "1", opacity: hi ? "0.95" : "0.45" }));
+        }
+      }
+
+      let focus = null;
+      for (const n of DAG2) {
+        const { x, y } = pos(n);
+        const isBlk = blkSet.has(n.id), isGrp = grpSet.has(n.grp);
+        if (isBlk || (isGrp && !focus)) focus = { x, y };
+        const stroke = isBlk ? cDan : (isGrp ? (s.kind === "MERGE" ? cSuc : cPri) : (n.warn ? cWarn : cBorder));
+        const g = svgEl("g", { class: "svg-node" });
+        g.addEventListener("click", () => openLeftNodeDrawer(n.id));
+        g.appendChild(svgEl("rect", { x, y, width: NW, height: NH, rx: 6, fill: isBlk || isGrp ? cCard : cContent, stroke, "stroke-width": isBlk || isGrp ? "2.4" : "1", opacity: isBlk || isGrp || n.warn ? "1" : "0.6" }));
+        g.appendChild(svgEl("text", { x: x + 7, y: y + 15, "font-size": "11", "font-family": "ui-monospace, monospace", "font-weight": "700", fill: isBlk ? cDan : (isGrp ? (s.kind === "MERGE" ? cSuc : cPri) : cFg) }, n.id));
+        g.appendChild(svgEl("text", { x: x + 7, y: y + 30, "font-size": "10", fill: cMuted }, n.short));
+        svg.appendChild(g);
+      }
+
+      if (autoScroll && focus) {
+        const vp = document.getElementById("left-viewport");
+        vp.scrollTo({ left: Math.max(0, (focus.x + NW / 2) * leftZoom - vp.clientWidth / 2), top: Math.max(0, (focus.y + NH / 2) * leftZoom - vp.clientHeight / 2), behavior: "smooth" });
+      }
+    }
+
+    function renderRight(s, autoScroll = true) {
+      const svg = document.getElementById("right-svg");
+      svg.innerHTML = "";
+      const nodes = getDag3Nodes(s.step);
+      const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+      document.getElementById("right-stats").textContent = `${nodes.length} / 48 节点已构建`;
+
+      const NW = 120, NH = 40, CG = 138, RG = 60, PX = 22, PY = 22;
+      const pos = (n) => ({ x: PX + n.col * CG, y: PY + n.row * RG });
+      const maxCol = Math.max(4, ...nodes.map(n => n.col)), maxRow = Math.max(8, ...nodes.map(n => n.row));
+      const rawW = PX * 2 + (maxCol + 1) * CG, rawH = PY * 2 + (maxRow + 1) * RG;
+      svg.setAttribute("width", Math.round(rawW * rightZoom));
+      svg.setAttribute("height", Math.round(rawH * rightZoom));
+      svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+
+      const cPri = cssVar("--primary"), cSuc = cssVar("--success"), cBorder = cssVar("--border"), cCard = cssVar("--card"), cContent = cssVar("--content"), cFg = cssVar("--fg"), cMuted = cssVar("--muted");
+
+      for (const n of nodes) {
+        const to = pos(n), isNew = n.born === s.step;
+        for (const pid of n.parents) {
+          const p = byId[pid];
+          if (!p) continue;
+          const from = pos(p);
+          const x1 = from.x + NW / 2, y1 = from.y + NH, x2 = to.x + NW / 2, y2 = to.y, midY = (y1 + y2) / 2;
+          svg.appendChild(svgEl("path", {
+            d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
+            fill: "none", stroke: isNew ? (n.merged ? cSuc : cPri) : (n.merged ? cSuc : cMuted),
+            "stroke-width": isNew ? "2.4" : "1.4", class: isNew ? "pulse-edge" : ""
+          }));
+        }
+      }
+
+      let focus = null;
+      for (const n of nodes) {
+        const { x, y } = pos(n);
+        const isNew = n.born === s.step;
+        if (n.id === s.rightFocus) focus = { x, y };
+        const stroke = n.merged ? cSuc : (isNew ? cPri : (n.isSrc ? cSuc : cBorder));
+        const g = svgEl("g", { class: "svg-node" });
+        g.addEventListener("click", () => openRightNodeDrawer(n.id));
+        g.appendChild(svgEl("rect", { x, y, width: NW, height: NH, rx: n.isSrc ? 14 : 7, fill: n.isSrc ? cContent : cCard, stroke, "stroke-width": isNew || n.id === s.rightFocus ? "2.6" : "1.4" }));
+        g.appendChild(svgEl("text", { x: x + 8, y: y + 16, "font-size": "12", "font-family": "ui-monospace, monospace", "font-weight": "700", fill: n.merged ? cSuc : (isNew ? cPri : cFg) }, n.id));
+        g.appendChild(svgEl("text", { x: x + 8, y: y + 32, "font-size": "11", fill: cMuted }, n.short));
+        svg.appendChild(g);
+      }
+
+      if (autoScroll && focus) {
+        const vp = document.getElementById("right-viewport");
+        vp.scrollTo({ left: Math.max(0, (focus.x + NW / 2) * rightZoom - vp.clientWidth / 2), top: Math.max(0, (focus.y + NH / 2) * rightZoom - vp.clientHeight / 2), behavior: "smooth" });
+      }
+    }
+
+    function render(autoScroll = true) {
+      const s = STEPS[currentStep - 1];
+      document.getElementById("step-counter").textContent = `Step ${currentStep} / ${STEPS.length}`;
+      document.getElementById("step-slider").value = currentStep;
+      document.getElementById("step-tag").textContent = s.tag;
+      document.getElementById("btn-prev").disabled = currentStep === 1;
+      document.getElementById("btn-next").disabled = currentStep === STEPS.length;
+      document.getElementById("cur-id").textContent = `Step ${currentStep}`;
+      const kb = document.getElementById("cur-kind");
+      kb.textContent = s.tag;
+      kb.className = s.kind === "MERGE" || s.kind === "DONE" ? "badge badge-success" : (s.kind === "BLOCK" ? "badge badge-danger" : "badge badge-primary");
+      document.getElementById("cur-title").textContent = s.title;
+      document.getElementById("cur-meta").textContent = s.meta;
+      document.getElementById("cur-points").innerHTML = s.points.map(p => `<li>${p}</li>`).join("");
+      document.getElementById("cur-code").textContent = s.code;
+      renderLeft(s, autoScroll);
+      renderRight(s, autoScroll);
+    }
+
+    function goToStep(n) { currentStep = Math.max(1, Math.min(STEPS.length, n)); render(true); }
+    function stopPlay() { if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("btn-play").textContent = "▶ 自动播放"; } }
+    function togglePlay() {
+      if (playTimer) stopPlay();
+      else {
+        if (currentStep >= STEPS.length) goToStep(1);
+        document.getElementById("btn-play").textContent = "⏸ 暂停播放";
+        playTimer = setInterval(() => { if (currentStep >= STEPS.length) stopPlay(); else goToStep(currentStep + 1); }, Number(document.getElementById("speed-select").value) || 1400);
+      }
+    }
+
+    document.getElementById("btn-prev").onclick = () => { stopPlay(); goToStep(currentStep - 1); };
+    document.getElementById("btn-next").onclick = () => { stopPlay(); goToStep(currentStep + 1); };
+    document.getElementById("btn-reset").onclick = () => { stopPlay(); goToStep(1); };
+    document.getElementById("btn-play").onclick = togglePlay;
+    document.getElementById("speed-select").onchange = () => { if (playTimer) { stopPlay(); togglePlay(); } };
+    document.getElementById("step-slider").oninput = (e) => { stopPlay(); goToStep(Number(e.target.value)); };
+    document.querySelectorAll(".jump-btn").forEach(b => b.onclick = () => { stopPlay(); goToStep(Number(b.dataset.jump)); });
+    document.getElementById("l-zoom-in").onclick = () => { leftZoom = Math.min(1.4, +(leftZoom + 0.1).toFixed(2)); document.getElementById("l-zoom-label").textContent = Math.round(leftZoom * 100) + "%"; render(false); };
+    document.getElementById("l-zoom-out").onclick = () => { leftZoom = Math.max(0.45, +(leftZoom - 0.1).toFixed(2)); document.getElementById("l-zoom-label").textContent = Math.round(leftZoom * 100) + "%"; render(false); };
+    document.getElementById("r-zoom-in").onclick = () => { rightZoom = Math.min(1.4, +(rightZoom + 0.1).toFixed(2)); document.getElementById("r-zoom-label").textContent = Math.round(rightZoom * 100) + "%"; render(false); };
+    document.getElementById("r-zoom-out").onclick = () => { rightZoom = Math.max(0.45, +(rightZoom - 0.1).toFixed(2)); document.getElementById("r-zoom-label").textContent = Math.round(rightZoom * 100) + "%"; render(false); };
+    document.getElementById("btn-theme").onclick = () => { const d = document.documentElement.classList.toggle("dark"); document.getElementById("btn-theme").textContent = d ? "☀️ 浅色" : "🌙 深色"; render(false); };
+    const SCAN_RULE = {
+      rss: { cls: "ReadSqlSourceNode", rule: "必须同物理表才可共享合并" },
+      sma: { cls: "MetricTimeDimensionTransformNode", rule: "必须同源表且同聚合时间维度才可合并" },
+      ctr: { cls: "ConstrainTimeRangeNode", rule: "日期范围必须完全一致才可合并" },
+      pfe: { cls: "SelectorNode", rule: "维度/时间/实体一致，允许指标输入不同（合并后求并集！）" },
+      jso: { cls: "JoinOnEntitiesNode", rule: "左右父分支兼容且实体 JOIN 描述一致才可合并" },
+      wcc: { cls: "WhereFilterNode", rule: "WHERE 过滤条件必须等价才可合并" },
+      am:  { cls: "AggregateSimpleMetricInputsNode", rule: "GROUP BY 分组键一致，允许指标不同（合并后同层算多个 SUM！）" },
+      cm:  { cls: "ComputeMetricsNode", rule: "父分支已合并且无别名冲突时合并 metric_specs" },
+      cao: { cls: "CombineAggregatedOutputsNode", rule: "暂不支持跨 Combine 合并，遇到即拦截" },
+      as:  { cls: "AliasSpecsNode", rule: "时间脊列别名改写节点（仅存在于日历补零支路）" },
+      jts: { cls: "JoinToTimeSpineNode", rule: "双父节点（时间脊+聚合结果），与单父链对比必因父节点数不等被拦截" },
+      obl: { cls: "OrderByLimitNode", rule: "顶层排序限行节点，随 cao_3 重建为 obl_1" },
+      wrd: { cls: "WriteToResultDataTableNode", rule: "顶层终点输出节点，随 obl_1 重建为 wrd_1" }
+    };
+
+    const DAG2_FATE = {
+      cm_0: "保留给内层比率 cao_2（重写为 cm_7）；顶层引用被并入三合一主干 cm_15！",
+      cm_1: "不同源（user 表），未合并；重写为 cm_8，继续由 cao_2 与 cao_3 共享。",
+      cm_2: "遇 Combine 节点未合并；重写为 cao_2 → cm_9。",
+      cm_3: "重写为 cm_10，作为顶层第 1 路。",
+      cm_4: "★ 在 Round 6 与 cm_5 合并为 cm_14，随后 Round 7 再与 cm_0 合并为 cm_15！此冗余链被消除。",
+      cm_5: "★ 在 Round 6 并入 cm_14，最终成为 cm_15 的一部分！此冗余链被消除。",
+      cm_6: "含时间脊 jts_0，结构不同被拦截；重写为 cm_13 独立保留为第 5 路。",
+      src: "公共源节点，所有合并前后分支均直接共享，不做复制。",
+      sink: "顶层 7 路 cao_1 精简为 5 路 cao_3 → obl_1 → wrd_1（净减 8 节点、11 条边）。"
+    };
+
+    function openLeftNodeDrawer(id) {
+      const n = dag2ById[id];
+      if (!n) return;
+      const pfx = id.split("_")[0], r = SCAN_RULE[pfx] || { cls: "DataflowPlanNode", rule: "-" };
+      const children = DAG2.filter(x => x.parents.includes(id)).map(x => x.id);
+      const jumpStep = n.grp === "cm_0" ? 1 : (n.grp === "cm_1" ? 2 : (n.grp === "cm_2" ? 4 : (n.grp === "cm_3" ? 3 : (n.grp === "cm_4" ? 6 : (n.grp === "cm_5" ? 6 : (n.grp === "cm_6" ? 9 : 10))))));
+      document.getElementById("nd-id").textContent = `${id} (优化前)`;
+      document.getElementById("nd-type").textContent = r.cls;
+      document.getElementById("nd-title").textContent = `${id} · ${n.short}`;
+      document.getElementById("nd-jump").textContent = `定位到相关优化轮次 #${jumpStep}`;
+      document.getElementById("nd-jump").onclick = () => { closeDrawer(); stopPlay(); goToStep(jumpStep); };
+      document.getElementById("nd-desc").textContent = `优化命运：${DAG2_FATE[n.grp] || ""}\n\nBranchCombiner 判定规则：${r.rule}`;
+      document.getElementById("nd-detail").textContent = `所属图：优化前 DAG 2 (56 节点)\n归属分支：${n.grp}\n入边数：${n.parents.length} | 出边数：${children.length}`;
+      document.getElementById("nd-parents").innerHTML = n.parents.length ? n.parents.map(p => `<button class="btn btn-sm mono" onclick="openLeftNodeDrawer('${p}')">← ${p} (${dag2ById[p].short})</button>`).join("") : `<span class="muted">无父节点（物理源表）</span>`;
+      document.getElementById("nd-children").innerHTML = children.length ? children.map(c => `<button class="btn btn-sm mono" onclick="openLeftNodeDrawer('${c}')">→ ${c} (${dag2ById[c].short})</button>`).join("") : `<span class="muted">终点输出节点</span>`;
+      document.getElementById("drawer-backdrop").classList.add("open");
+      document.getElementById("node-drawer").classList.add("open");
+    }
+
+    function openRightNodeDrawer(id) {
+      const nodes = getDag3Nodes(currentStep);
+      const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+      const n = byId[id];
+      if (!n) return;
+      const pfx = id.split("_")[0], r = SCAN_RULE[pfx] || { cls: "DataflowPlanNode", rule: "-" };
+      const children = nodes.filter(x => x.parents.includes(id)).map(x => x.id);
+      document.getElementById("nd-id").textContent = `${id} (优化后)`;
+      document.getElementById("nd-type").textContent = r.cls;
+      document.getElementById("nd-title").textContent = `${id} · ${n.short}`;
+      document.getElementById("nd-jump").textContent = `定位到本节点出现轮次 #${n.born}`;
+      document.getElementById("nd-jump").onclick = () => { closeDrawer(); stopPlay(); goToStep(n.born); };
+      document.getElementById("nd-desc").textContent = (n.merged ? "★ 合并产物节点：由多条同源同过滤订单链贪心合并生成，单次扫表同时输出多个指标！\n\n" : "") + `BranchCombiner 判定规则：${r.rule}`;
+      document.getElementById("nd-detail").textContent = `所属图：优化后 DAG 3 (48 节点)\n出现轮次：Step #${n.born}\n入边数：${n.parents.length} | 出边数：${children.length}`;
+      document.getElementById("nd-parents").innerHTML = n.parents.length ? n.parents.map(p => `<button class="btn btn-sm mono" onclick="openRightNodeDrawer('${p}')">← ${p} (${byId[p] ? byId[p].short : ""})</button>`).join("") : `<span class="muted">无父节点（物理源表）</span>`;
+      document.getElementById("nd-children").innerHTML = children.length ? children.map(c => `<button class="btn btn-sm mono" onclick="openRightNodeDrawer('${c}')">→ ${c} (${byId[c] ? byId[c].short : ""})</button>`).join("") : `<span class="muted">当前候选池末端 / 最终出口</span>`;
+      document.getElementById("drawer-backdrop").classList.add("open");
+      document.getElementById("node-drawer").classList.add("open");
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawer-backdrop").classList.remove("open");
+      document.getElementById("node-drawer").classList.remove("open");
+    }
+
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); else if (e.key === "ArrowRight") { stopPlay(); goToStep(currentStep + 1); } else if (e.key === "ArrowLeft") { stopPlay(); goToStep(currentStep - 1); } else if (e.key === " ") { e.preventDefault(); togglePlay(); } });
+
+    render(true);
+  </script>
+
+  <div id="drawer-backdrop" class="drawer-backdrop" onclick="closeDrawer()"></div>
+  <aside id="node-drawer" class="drawer" aria-label="节点详情">
+    <div class="drawer-head">
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        <div class="badge-row">
+          <span id="nd-id" class="badge badge-primary mono">cm_15</span>
+          <span id="nd-type" class="badge mono">ComputeMetricsNode</span>
+        </div>
+        <h3 id="nd-title" style="font-size:16px;">节点详情</h3>
+      </div>
+      <button class="btn btn-sm" onclick="closeDrawer()">✕ 关闭</button>
+    </div>
+    <div class="drawer-body">
+      <button id="nd-jump" class="btn btn-primary" style="width:100%;">定位到相关优化轮次</button>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">优化命运与合并判定规则</span>
+        <p id="nd-desc" style="margin:0;font-size:13px;white-space:pre-line;"></p>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">上游父节点 (parent_nodes，点击继续追踪)</span>
+        <div id="nd-parents" class="chip-row"></div>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">下游消费节点 (consumers，点击继续追踪)</span>
+        <div id="nd-children" class="chip-row"></div>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">拓扑属性</span>
+        <pre id="nd-detail" class="code-box"></pre>
+      </div>
+    </div>
+  </aside>
+</body>
+</html>
