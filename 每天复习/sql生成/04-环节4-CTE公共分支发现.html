@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>环节 ④ · CTE 公共分支发现（DataflowPlanAnalyzer.find_common_branches）</title>
+  <style>
+    :root {
+      --bg: #f8fafc; --card: #ffffff; --content: #f1f5f9;
+      --border: #cbd5e1; --card-border: #e2e8f0;
+      --fg: #0f172a; --muted: #64748b;
+      --primary: #2563eb; --primary-fg: #ffffff;
+      --warning: #d97706; --success: #059669; --danger: #dc2626; --purple: #7c3aed;
+      --code-fg: #1e293b; --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    html.dark {
+      --bg: #0b1120; --card: #111827; --content: #1e293b;
+      --border: #334155; --card-border: #1f2937;
+      --fg: #f1f5f9; --muted: #94a3b8;
+      --primary: #3b82f6; --primary-fg: #ffffff;
+      --warning: #f59e0b; --success: #10b981; --danger: #ef4444; --purple: #a78bfa;
+      --code-fg: #e2e8f0; --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.6; }
+    code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1640px; margin: 0 auto; padding: 14px 16px 36px; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+    .top-nav { padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 8px; }
+    .nav-pill { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--content); font-size: 12px; font-weight: 600; }
+    .nav-pill:hover { border-color: var(--primary); }
+    .nav-pill.active { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .header-card { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+    .header-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--content); }
+    .badge-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .badge-success { background: var(--success); color: var(--primary-fg); border-color: var(--success); }
+    .badge-warning { background: var(--warning); color: var(--primary-fg); border-color: var(--warning); }
+    .badge-purple { background: var(--purple); color: var(--primary-fg); border-color: var(--purple); }
+    h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    h2 { margin: 0; font-size: 15px; font-weight: 700; }
+    h3 { margin: 0; font-size: 14px; font-weight: 700; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--content); color: var(--fg); font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn:hover:not(:disabled) { border-color: var(--primary); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .btn-sm { padding: 4px 9px; font-weight: 500; }
+    .slider-row { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--card-border); }
+    input[type="range"] { flex: 1; accent-color: var(--primary); cursor: pointer; }
+    .jump-bar { display: flex; align-items: center; gap: 8px; overflow-x: auto; white-space: nowrap; }
+    .dual-grid { display: grid; grid-template-columns: 56% 44%; gap: 14px; }
+    @media (max-width: 1120px) { .dual-grid { grid-template-columns: 1fr; } }
+    .panel { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+    .panel-head { padding: 12px 16px; border-bottom: 1px solid var(--card-border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .panel-viewport { height: 550px; overflow: auto; background: var(--bg); scrollbar-width: thin; }
+    .inspector-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .inspector-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--card-border); }
+    .inspector-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 960px) { .inspector-grid { grid-template-columns: 1fr; } }
+    .sub-box { border-radius: 10px; border: 1px solid var(--border); background: var(--content); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .sub-box-primary { border-color: var(--primary); background: var(--bg); }
+    .points-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    pre.code-box { margin: 0; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--code-fg); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
+    .doc-card { padding: 20px 22px; display: flex; flex-direction: column; gap: 18px; }
+    .doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    .info-box { padding: 14px; border-radius: 10px; border: 1px solid var(--card-border); background: var(--content); display: flex; flex-direction: column; gap: 6px; }
+    .info-box p { margin: 0; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--card-border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; background: var(--content); }
+    tr.clickable:hover { background: var(--content); cursor: pointer; }
+    .svg-node { cursor: pointer; }
+    .svg-node:hover rect { filter: brightness(1.07); }
+    .drawer-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); z-index: 90; display: none; }
+    .drawer-backdrop.open { display: block; }
+    .drawer { position: fixed; top: 0; right: 0; width: min(470px, 94vw); height: 100vh; background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 28px rgba(0,0,0,0.18); z-index: 100; transform: translateX(100%); transition: transform 0.2s ease; display: flex; flex-direction: column; }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head { padding: 14px 16px; border-bottom: 1px solid var(--card-border); display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .drawer-body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+    .drawer-sec { border: 1px solid var(--card-border); background: var(--content); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .drawer-sec-title { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    @keyframes pulseStroke { 0%,100% { stroke-opacity: 1; } 50% { stroke-opacity: 0.35; } }
+    .pulse-edge { animation: pulseStroke 1.3s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Unified 5-Stage Navigation -->
+    <nav class="card top-nav">
+      <div class="nav-links">
+        <a class="nav-pill" href="./01-环节1-指标依赖图构建.html">环节 ① · 指标依赖图 (DAG 1)</a>
+        <a class="nav-pill" href="./02-环节2-数据流展开.html">环节 ② · 数据流展开 (DAG 2)</a>
+        <a class="nav-pill" href="./03-环节3-同源扫描合并优化.html">环节 ③ · 同源合并 (DAG 3)</a>
+        <a class="nav-pill active" href="./04-环节4-CTE公共分支发现.html">环节 ④ · CTE 公共分支发现</a>
+        <a class="nav-pill" href="./05-环节5-SqlPlan构建与优化渲染.html">环节 ⑤ · SqlPlan 与 O5 渲染</a>
+      </div>
+      <div class="controls">
+        <a class="btn btn-sm" href="./case-10.sql" target="_blank">完整 SQL ↗</a>
+        <button id="btn-theme" class="btn btn-sm">🌙 深色</button>
+      </div>
+    </nav>
+
+    <header class="card header-card">
+      <div class="header-top">
+        <div>
+          <div class="badge-row" style="margin-bottom: 4px;">
+            <span class="badge badge-primary">环节 ④ 独立解析页 · 4 轮迭代 × 双遍 DFS</span>
+            <span class="mono muted">dataflow_plan_analyzer.py · DataflowPlanAnalyzer.find_common_branches()</span>
+          </div>
+          <h1>遍历 DAG 3 发现共享 CTE：路径到达计数 (Pass A) → 首次截断选根 (Pass B) → 外层迭代收敛</h1>
+        </div>
+        <div class="controls">
+          <button id="btn-prev" class="btn">← 上一步</button>
+          <button id="btn-play" class="btn btn-primary">▶ 自动播放</button>
+          <button id="btn-next" class="btn">下一步 →</button>
+          <button id="btn-reset" class="btn">重置</button>
+          <select id="speed-select" class="btn">
+            <option value="2400">慢速 (2.4s)</option>
+            <option value="1600" selected>中速 (1.6s)</option>
+            <option value="800">快速 (0.8s)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="slider-row">
+        <span id="step-counter" class="mono" style="font-size: 12px; font-weight: 700; color: var(--primary); min-width: 82px;">Step 1 / 8</span>
+        <input id="step-slider" type="range" min="1" max="8" value="1" />
+        <span id="step-tag" class="badge">第 1 轮 · 路径计数</span>
+      </div>
+
+      <div class="jump-bar">
+        <span class="muted">4 轮迭代直达：</span>
+        <button data-jump="1" class="btn btn-sm jump-btn">#1 Iter1 路径计数 (20个>1)</button>
+        <button data-jump="2" class="btn btn-sm jump-btn">#2 Iter1 首次截断 (选出4个CTE)</button>
+        <button data-jump="3" class="btn btn-sm jump-btn">#3 Iter2 重计 (验证 cm_7=1)</button>
+        <button data-jump="4" class="btn btn-sm jump-btn">#4 Iter2 截断 (选出3个)</button>
+        <button data-jump="5" class="btn btn-sm jump-btn">#5 Iter3 重计 (仅 sma_10002>1)</button>
+        <button data-jump="6" class="btn btn-sm jump-btn">#6 Iter3 截断 (选出1个)</button>
+        <button data-jump="7" class="btn btn-sm jump-btn">#7 Iter4 重计 (全为1)</button>
+        <button data-jump="8" class="btn btn-sm jump-btn">#8 收敛退出！交付 4 CTE</button>
+        <span class="muted" style="margin-left: auto;">点击任意节点查看 4 轮计数详情</span>
+      </div>
+    </header>
+
+    <div class="dual-grid">
+      <!-- LEFT: Full 48-node DAG 3 with live reachability count badges -->
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <h2>① 左侧：DAG 3 全量 48 节点实时扫描热图（点击任意节点查 4 轮计数）</h2>
+            <div class="muted">紫色 = 本轮起点 <code>roots</code>；橙色 = 本轮路径计数 <code>&gt;1</code>；绿色 <code>CTE</code> = 首次截断选中的最大公共分支根。</div>
+          </div>
+          <div class="controls">
+            <button id="l-zoom-out" class="btn btn-sm">−</button>
+            <span id="l-zoom-label" class="mono" style="font-size: 12px; min-width: 38px; text-align: center;">76%</span>
+            <button id="l-zoom-in" class="btn btn-sm">+</button>
+          </div>
+        </div>
+        <div id="left-viewport" class="panel-viewport"><svg id="left-svg" style="display: block;"></svg></div>
+      </section>
+
+      <!-- RIGHT: Algorithm State Machine & Discovered CTE Dependency Graph -->
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <div class="badge-row">
+              <h2>② 右侧：本轮双遍 DFS 状态机 & 累积 CTE 依赖图</h2>
+              <span id="right-stats" class="badge mono">已发现 0 个 CTE</span>
+            </div>
+            <div class="muted">上半区展示本轮 <code>roots → count&gt;1 → largest</code> 流转；下半区逐步生长最终 CTE 依赖关系！</div>
+          </div>
+          <div class="controls">
+            <button id="r-zoom-out" class="btn btn-sm">−</button>
+            <span id="r-zoom-label" class="mono" style="font-size: 12px; min-width: 38px; text-align: center;">94%</span>
+            <button id="r-zoom-in" class="btn btn-sm">+</button>
+          </div>
+        </div>
+        <div class="panel-viewport"><svg id="right-svg" style="display: block;"></svg></div>
+      </section>
+    </div>
+
+    <!-- Bottom Step Inspector -->
+    <section class="card inspector-card">
+      <div class="inspector-head">
+        <div class="badge-row">
+          <span id="cur-id" class="badge badge-primary mono">Step 1</span>
+          <span id="cur-kind" class="badge">Pass A · 路径计数</span>
+          <h3 id="cur-title">标题</h3>
+        </div>
+        <span id="cur-meta" class="mono muted"></span>
+      </div>
+      <div class="inspector-grid">
+        <div class="sub-box sub-box-primary">
+          <span style="font-size: 12px; font-weight: 700; color: var(--primary);">本步算法逻辑与截断理由：</span>
+          <ul id="cur-points" class="points-list"></ul>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0;">
+          <span style="font-size: 12px; font-weight: 700; color: var(--success);">本轮真实计数器与输出集合</span>
+          <pre id="cur-code" class="code-box"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Deep Dive Section -->
+    <section class="card doc-card">
+      <div>
+        <h2>本环节拓扑算法深度解析：为什么必须“双遍 DFS + 外层多轮迭代”？</h2>
+        <div class="muted">源码入口：<code>metricflow/dataflow/dataflow_plan_analyzer.py</code>（全文仅 137 行，逻辑极其精炼）</div>
+      </div>
+
+      <div class="doc-grid">
+        <div class="info-box">
+          <h3>1. Pass A 为什么是“不去重路径计数”，而非直接入度？</h3>
+          <p><code>_CountDataflowNodeVisitor</code> 从本轮起点沿 <code>parent_nodes</code> 递归向上，<strong>不维护 visited 集合</strong>。如果根经两条路径到达 <code>cm_9</code>，那么 <code>cm_9</code> 以及它上游的 <code>cao_2、cm_7、sma_10001</code> 都会被计数 ≥2，准确反映“如果不抽 CTE，该节点在展开后的 SQL 树里会被复制执行多少次”。</p>
+        </div>
+        <div class="info-box">
+          <h3>2. Pass B 为什么遇到首个 <code>count &gt; 1</code> 就立刻截断停止？</h3>
+          <p>第 1 轮里 <code>count &gt; 1</code> 的节点多达 <strong>20 个</strong>！如果全选为 CTE，<code>cm_8</code> 内部的 <code>am_1、pfe_4、wcc_1、pfe_3、ctr_1</code> 每一层都会变成单独的 CTE，SQL 支离破碎。<code>_FindLargestCommonBranchesVisitor</code> 沿每条路径<strong>遇到离出口最近的第一个公共节点就停止递归</strong>，只把最大共享分支根拎出来（如只选 <code>cm_8</code>，不选它里面的 5 个子算子；只选 <code>sma_10001</code>，不选 <code>rss_10001</code>）。</p>
+        </div>
+        <div class="info-box">
+          <h3>3. 外层为什么还要多轮迭代（最多 10 轮）？</h3>
+          <p>因为第 1 轮在 <code>cm_9</code> 截断了，没继续往 <code>cm_9</code> 内部看！万一 <code>cm_9</code> 内部还有某个深层子分支（例如 <code>cm_8</code> 或 <code>sma_10001</code>）也被另一个 CTE 共同引用呢？把刚选出的 <code>largest_common_branches</code> 作为下一轮起点<strong>清零重计</strong>，就能把嵌套共享的深层 CTE 逐层剥离出来！</p>
+        </div>
+        <div class="info-box">
+          <h3>4. 为什么 <code>cm_7</code> 计数为 2，却最终没有成为 CTE？</h3>
+          <p>点一下左侧的 <code>cm_7</code> 就能看懂：第 1 轮它确实被计数 <code>×2</code>（因为 <code>cm_9</code> 被走 2 次连带走了它 2 次），但 Pass B 在 <code>cm_9</code> 处截断了；到了第 2 轮以 <code>[cm_9, sma_10001, sma_10002, cm_8]</code> 为起点重新计数时，<code>cm_7</code> 只被 <code>cm_9</code> 走过 <strong>1 次（×1）</strong>——证明它完全被 <code>cm_9_cte</code> 独占封装，根本不需要再单抽一个 CTE！</p>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto;">
+        <h3 style="margin-bottom: 8px;">4 轮完整迭代收敛表（点击任意行跳转）</h3>
+        <table>
+          <thead><tr><th>迭代轮次</th><th>本轮起点 <code>branch_roots_to_scan</code></th><th><code>count &gt; 1</code> 节点数</th><th>Pass B 截断选中 <code>largest</code></th><th>累计 <code>all_common_branches</code></th></tr></thead>
+          <tbody>
+            <tr class="clickable" onclick="jumpStep(1)"><td class="mono"><b>Iter 1</b></td><td class="mono">[wrd_1]</td><td class="mono">20 个（最高 ×7）</td><td class="mono" style="color:var(--success)">[cm_9, sma_10001, sma_10002, cm_8]</td><td class="mono">{cm_9, sma_10001, sma_10002, cm_8}</td></tr>
+            <tr class="clickable" onclick="jumpStep(3)"><td class="mono"><b>Iter 2</b></td><td class="mono">[cm_9, sma_10001, sma_10002, cm_8]</td><td class="mono">10 个（最高 ×4）</td><td class="mono" style="color:var(--success)">[sma_10001, sma_10002, cm_8]</td><td class="mono">{cm_9, sma_10001, sma_10002, cm_8}</td></tr>
+            <tr class="clickable" onclick="jumpStep(5)"><td class="mono"><b>Iter 3</b></td><td class="mono">[sma_10001, sma_10002, cm_8]</td><td class="mono">2 个（最高 ×2）</td><td class="mono" style="color:var(--success)">[sma_10002]</td><td class="mono">{cm_9, sma_10001, sma_10002, cm_8}</td></tr>
+            <tr class="clickable" onclick="jumpStep(7)"><td class="mono"><b>Iter 4</b></td><td class="mono">[sma_10002]</td><td class="mono">0 个（全为 ×1）</td><td class="mono" style="color:var(--primary)">[] → 收敛退出！</td><td class="mono"><b>最终 4 个 CTE</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // Complete 48-node DAG 3 topology (same coordinates as Stage 5)
+    const DAG3 = [
+      { id: "rss_10001", short: "Read order", col: 0, row: 0, parents: [] },
+      { id: "sma_10001", short: "MT ordered", col: 0, row: 1, parents: ["rss_10001"] },
+      { id: "rss_10004", short: "Read user", col: 2, row: 0, parents: [] },
+      { id: "sma_10002", short: "MT reg", col: 2, row: 1, parents: ["rss_10004"] },
+      { id: "ctr_0", short: "Time 1/1~7", col: 0, row: 2, parents: ["sma_10001"] },
+      { id: "pfe_0", short: "Select 3列", col: 1, row: 2, parents: ["sma_10002"] },
+      { id: "jso_0", short: "LEFT JOIN", col: 0, row: 3, parents: ["ctr_0", "pfe_0"] },
+      { id: "pfe_1", short: "Select 4列", col: 0, row: 4, parents: ["jso_0"] },
+      { id: "wcc_0", short: "WHERE", col: 0, row: 5, parents: ["pfe_1"] },
+      { id: "pfe_2", short: "Select 4列", col: 0, row: 6, parents: ["wcc_0"] },
+      { id: "am_0", short: "SUM(lines)", col: 0, row: 7, parents: ["pfe_2"] },
+      { id: "cm_7", short: "order_lines", col: 0, row: 8, parents: ["am_0"] },
+
+      { id: "ctr_1", short: "Time 1/1~7", col: 2, row: 3, parents: ["sma_10002"] },
+      { id: "pfe_3", short: "Select 4列", col: 2, row: 4, parents: ["ctr_1"] },
+      { id: "wcc_1", short: "WHERE", col: 2, row: 5, parents: ["pfe_3"] },
+      { id: "pfe_4", short: "Select 4列", col: 2, row: 6, parents: ["wcc_1"] },
+      { id: "am_1", short: "SUM(signups)", col: 2, row: 7, parents: ["pfe_4"] },
+      { id: "cm_8", short: "user_signups", col: 2, row: 8, parents: ["am_1"] },
+
+      { id: "cao_2", short: "FULL JOIN", col: 1, row: 9, parents: ["cm_7", "cm_8"] },
+      { id: "cm_9", short: "ratio", col: 1, row: 10, parents: ["cao_2"] },
+      { id: "cm_10", short: "signup_idx", col: 1, row: 11, parents: ["cm_9"] },
+
+      { id: "ctr_8", short: "Time 1/1~7", col: 3, row: 2, parents: ["sma_10001"] },
+      { id: "pfe_19", short: "Select 3列", col: 4, row: 2, parents: ["sma_10002"] },
+      { id: "jso_5", short: "LEFT JOIN", col: 3, row: 3, parents: ["ctr_8", "pfe_19"] },
+      { id: "pfe_20", short: "Select 6列", col: 3, row: 4, parents: ["jso_5"] },
+      { id: "wcc_7", short: "WHERE", col: 3, row: 5, parents: ["pfe_20"] },
+      { id: "pfe_21", short: "Select 6列", col: 3, row: 6, parents: ["wcc_7"] },
+      { id: "am_6", short: "3x SUM", col: 3, row: 7, parents: ["pfe_21"] },
+      { id: "cm_15", short: "3 Metrics", col: 3, row: 8, parents: ["am_6"] },
+
+      { id: "ctr_4", short: "Time 1/1~7", col: 5, row: 2, parents: ["sma_10001"] },
+      { id: "pfe_11", short: "Select 3列", col: 6, row: 2, parents: ["sma_10002"] },
+      { id: "jso_3", short: "LEFT JOIN", col: 5, row: 3, parents: ["ctr_4", "pfe_11"] },
+      { id: "pfe_12", short: "Select 4列", col: 5, row: 4, parents: ["jso_3"] },
+      { id: "wcc_4", short: "WHERE", col: 5, row: 5, parents: ["pfe_12"] },
+      { id: "pfe_13", short: "Select 4列", col: 5, row: 6, parents: ["wcc_4"] },
+      { id: "am_4", short: "SUM(cal)", col: 5, row: 7, parents: ["pfe_13"] },
+      { id: "rss_10000", short: "Read spine", col: 7, row: 2, parents: [] },
+      { id: "as_0", short: "Alias mt", col: 7, row: 3, parents: ["rss_10000"] },
+      { id: "pfe_14", short: "Select mt", col: 7, row: 4, parents: ["as_0"] },
+      { id: "ctr_5", short: "Time 1/1~7", col: 7, row: 5, parents: ["pfe_14"] },
+      { id: "pfe_15", short: "Select mt", col: 7, row: 6, parents: ["ctr_5"] },
+      { id: "jts_0", short: "Spine JOIN", col: 6, row: 8, parents: ["am_4", "pfe_15"] },
+      { id: "ctr_6", short: "Time 1/1~7", col: 6, row: 9, parents: ["jts_0"] },
+      { id: "wcc_5", short: "WHERE", col: 6, row: 10, parents: ["ctr_6"] },
+      { id: "cm_13", short: "cal_orders", col: 6, row: 11, parents: ["wcc_5"] },
+
+      { id: "cao_3", short: "5路 FULL JOIN", col: 3, row: 12, parents: ["cm_10", "cm_9", "cm_15", "cm_8", "cm_13"] },
+      { id: "obl_1", short: "Top 20", col: 3, row: 13, parents: ["cao_3"] },
+      { id: "wrd_1", short: "WriteDataTable", col: 3, row: 14, parents: ["obl_1"] }
+    ];
+    const dag3ById = Object.fromEntries(DAG3.map(n => [n.id, n]));
+
+    // Exact algorithm runner in JS (mirrors DataflowPlanAnalyzer.find_common_branches 1:1!)
+    function computeIterCounts(roots) {
+      const counts = {};
+      function visit(id) {
+        const n = dag3ById[id];
+        for (const p of n.parents) visit(p);
+        counts[id] = (counts[id] || 0) + 1;
+      }
+      for (const r of roots) visit(r);
+      return counts;
+    }
+    function computeLargest(roots, counts) {
+      const common = new Set(Object.entries(counts).filter(([, c]) => c > 1).map(([k]) => k));
+      const res = [];
+      const seen = new Set();
+      function visit(id) {
+        if (common.has(id)) {
+          if (!seen.has(id)) { seen.add(id); res.push(id); }
+          return;
+        }
+        for (const p of dag3ById[id].parents) visit(p);
+      }
+      for (const r of roots) visit(r);
+      return res;
+    }
+
+    const ITER_CACHE = {};
+    {
+      let roots = ["wrd_1"];
+      for (let it = 1; it <= 4; it++) {
+        const counts = computeIterCounts(roots);
+        const largest = computeLargest(roots, counts);
+        ITER_CACHE[it] = { roots: [...roots], counts, largest };
+        roots = largest;
+      }
+    }
+
+    const STEPS = [
+      { step: 1, iter: 1, pass: "A", tag: "Iter 1 · Pass A 路径计数", kind: "COUNT",
+        roots: ITER_CACHE[1].roots, counts: ITER_CACHE[1].counts, selected: [], acc: [],
+        title: "第 1 轮 Pass A：从 wrd_1 出发不去重 DFS 计数，发现 20 个 count > 1 的共享节点！",
+        meta: "_CountDataflowNodeVisitor (roots = [wrd_1])",
+        points: ["从顶层出口 wrd_1 沿着所有 parent_nodes 向上游遍历，不按 visited 去重。", "全图 48 个节点全部可达，其中 20 个节点被到达超过 1 次：sma_10002 (×7)、sma_10001 (×4)、cm_8 链 (×3)、cm_9 / cao_2 / cm_7 链 (×2)。", "如果直接把这 20 个节点全提成 CTE 会太碎，所以立刻进入 Pass B 找最大公共分支根！"],
+        code: `roots = [wrd_1]\ncount > 1 (20 个节点):\n  sma_10002 / rss_10004 : ×7\n  sma_10001 / rss_10001 : ×4\n  cm_8, am_1, pfe_4, wcc_1, pfe_3, ctr_1 : ×3\n  cm_9, cao_2, cm_7, am_0, pfe_2, wcc_0, pfe_1, jso_0, pfe_0, ctr_0 : ×2` },
+      { step: 2, iter: 1, pass: "B", tag: "Iter 1 · Pass B 首次截断", kind: "SELECT",
+        roots: ITER_CACHE[1].roots, counts: ITER_CACHE[1].counts, selected: ITER_CACHE[1].largest, acc: ["cm_9", "sma_10001", "sma_10002", "cm_8"],
+        title: "第 1 轮 Pass B：沿每条路径遇到首个 count > 1 立刻截断 → 选出 4 个最大 CTE 根！",
+        meta: "_FindLargestCommonBranchesVisitor → [cm_9, sma_10001, sma_10002, cm_8]",
+        points: ["从 wrd_1 再次向上游走：在 cm_10→cm_9 和 cao_3→cm_9 路径上首次碰到 cm_9 就停止（内部 cao_2/cm_7 全部跳过）！", "在 cm_15 和 cm_13 路径上首次碰到 sma_10001 / sma_10002 就停止（跳过 rss_10001 / rss_10004）！", "在 cao_3→cm_8 路径上首次碰到 cm_8 就停止（跳过 ctr_1..am_1）！本轮命中全部 4 个核心 CTE。"],
+        code: `largest_common_branches = [cm_9, sma_10001, sma_10002, cm_8]\nall_common_branches    = {cm_9, sma_10001, sma_10002, cm_8}\n下一步：把这 4 个根作为 Iter 2 新起点，排查内部是否还藏着嵌套共享！` },
+      { step: 3, iter: 2, pass: "A", tag: "Iter 2 · Pass A 清零重计", kind: "COUNT",
+        roots: ITER_CACHE[2].roots, counts: ITER_CACHE[2].counts, selected: [], acc: ["cm_9", "sma_10001", "sma_10002", "cm_8"],
+        title: "第 2 轮 Pass A：以 [cm_9, sma_10001, sma_10002, cm_8] 为新起点清零重计！",
+        meta: "_CountDataflowNodeVisitor (4 个起点)",
+        points: ["关键验证：cm_9 内部被截断的 cm_7 链，在本轮重计中 count 全部变成 ×1！说明 cm_7 只被 cm_9 独占，绝不单抽 CTE。", "而 cm_8 (×2)、sma_10001 (×2)、sma_10002 (×4) 仍然 >1，说明它们确实被多个 CTE 嵌套共用！"],
+        code: `roots = [cm_9, sma_10001, sma_10002, cm_8]\ncount > 1 (10 个节点):\n  sma_10002 / rss_10004 : ×4\n  sma_10001 / rss_10001 : ×2\n  cm_8, am_1, pfe_4, wcc_1, pfe_3, ctr_1 : ×2\ncm_7 链全部降为 ×1（仅归属 cm_9_cte 内部！）` },
+      { step: 4, iter: 2, pass: "B", tag: "Iter 2 · Pass B 首次截断", kind: "SELECT",
+        roots: ITER_CACHE[2].roots, counts: ITER_CACHE[2].counts, selected: ITER_CACHE[2].largest, acc: ["cm_9", "sma_10001", "sma_10002", "cm_8"],
+        title: "第 2 轮 Pass B：截断选中 [sma_10001, sma_10002, cm_8]（非空，继续迭代！）",
+        meta: "largest = [sma_10001, sma_10002, cm_8]",
+        points: ["注意源码的循环退出条件：是『本轮 largest 为空』才退出，而不是『累计集合无新增』！", "虽然这 3 个节点都在累计集合里了，但因为本轮非空，它们将成为第 3 轮起点继续下探。"],
+        code: `largest_common_branches = [sma_10001, sma_10002, cm_8]  # 非空 → 继续 Iter 3\nall_common_branches    = {cm_9, sma_10001, sma_10002, cm_8}` },
+      { step: 5, iter: 3, pass: "A", tag: "Iter 3 · Pass A 清零重计", kind: "COUNT",
+        roots: ITER_CACHE[3].roots, counts: ITER_CACHE[3].counts, selected: [], acc: ["cm_9", "sma_10001", "sma_10002", "cm_8"],
+        title: "第 3 轮 Pass A：以 [sma_10001, sma_10002, cm_8] 为起点重计 → 仅剩 sma_10002 > 1",
+        meta: "_CountDataflowNodeVisitor (3 个起点)",
+        points: ["cm_8 依赖 sma_10002，加上起点里的 sma_10002，使得 sma_10002 与 rss_10004 计数为 ×2。", "sma_10001 与 cm_8 内部均已降为 ×1。"],
+        code: `roots = [sma_10001, sma_10002, cm_8]\ncount > 1 (2 个节点): sma_10002 (×2), rss_10004 (×2)\n其余可达节点均为 ×1` },
+      { step: 6, iter: 3, pass: "B", tag: "Iter 3 · Pass B 首次截断", kind: "SELECT",
+        roots: ITER_CACHE[3].roots, counts: ITER_CACHE[3].counts, selected: ITER_CACHE[3].largest, acc: ["cm_9", "sma_10001", "sma_10002", "cm_8"],
+        title: "第 3 轮 Pass B：在 sma_10002 处截断（屏蔽 rss_10004）→ 选中 [sma_10002]",
+        meta: "largest = [sma_10002]",
+        points: ["再次印证为什么底层物理源 rss_10004 永远不会被单抽成 CTE：总在它直接下游的 sma_10002 就被截断了。"],
+        code: `largest_common_branches = [sma_10002]  # 非空 → 继续 Iter 4` },
+      { step: 7, iter: 4, pass: "A", tag: "Iter 4 · Pass A 清零重计", kind: "COUNT",
+        roots: ITER_CACHE[4].roots, counts: ITER_CACHE[4].counts, selected: [], acc: ["cm_9", "sma_10001", "sma_10002", "cm_8"],
+        title: "第 4 轮 Pass A：仅从 [sma_10002] 扫描 → 所有节点计数均为 ×1（无公共节点！）",
+        meta: "_CountDataflowNodeVisitor (1 个起点)",
+        points: ["只访问到 sma_10002 (×1) 和 rss_10004 (×1)，count > 1 的节点集合彻底为空！"],
+        code: `roots = [sma_10002]\ncounts = {sma_10002: 1, rss_10004: 1}\ncommon_nodes (count > 1) = {}` },
+      { step: 8, iter: 4, pass: "B", tag: "收敛退出！交付 4 CTE", kind: "DONE",
+        roots: ITER_CACHE[4].roots, counts: ITER_CACHE[4].counts, selected: [], acc: ["cm_9", "sma_10001", "sma_10002", "cm_8"],
+        title: "第 4 轮 Pass B 返回空集 → 循环自然退出！将 4 个 CTE 节点交付环节 ⑤",
+        meta: "return {cm_9, sma_10001, sma_10002, cm_8} → DataflowNodeToSqlCteVisitor",
+        points: ["4 轮迭代远未触及 10 轮保护上限即自然收敛。", "最终返回集合 {cm_9, sma_10001, sma_10002, cm_8} 传入环节 ⑤ 的 DataflowNodeToSqlCteVisitor._nodes_to_convert_to_cte！", "在环节 ⑤ 后序 DFS 建树时，它们会按依赖拓扑序依次生成 sma_10001_cte → sma_10002_cte → cm_8_cte → cm_9_cte。"],
+        code: `if not largest_common_branches: return all_common_branches\nFINAL CTE SET = {sma_10001, sma_10002, cm_8, cm_9}\n点击顶部『环节 ⑤』观察它们如何在 DFS 中抽离并挂载到顶层 WITH！` }
+    ];
+
+    let currentStep = 1, playTimer = null, leftZoom = 0.76, rightZoom = 0.94;
+    function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      if (text !== null) el.textContent = text;
+      return el;
+    }
+
+    function renderLeft(s) {
+      const svg = document.getElementById("left-svg");
+      svg.innerHTML = "";
+      const NW = 122, NH = 42, CG = 142, RG = 62, PX = 22, PY = 24;
+      const pos = (n) => ({ x: PX + n.col * CG, y: PY + n.row * RG });
+      const rawW = PX * 2 + 8 * CG, rawH = PY * 2 + 15 * RG;
+      svg.setAttribute("width", Math.round(rawW * leftZoom));
+      svg.setAttribute("height", Math.round(rawH * leftZoom));
+      svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+
+      const cPri = cssVar("--primary"), cSuc = cssVar("--success"), cWarn = cssVar("--warning"), cPur = cssVar("--purple");
+      const cBorder = cssVar("--border"), cCard = cssVar("--card"), cContent = cssVar("--content"), cFg = cssVar("--fg"), cMuted = cssVar("--muted"), cPriFg = cssVar("--primary-fg");
+      const rootSet = new Set(s.roots), selSet = new Set(s.selected), accSet = new Set(s.acc);
+
+      // Edges
+      for (const n of DAG3) {
+        const to = pos(n);
+        const reach = s.counts[n.id] > 0;
+        for (const pid of n.parents) {
+          const p = dag3ById[pid], from = pos(p);
+          const x1 = from.x + NW / 2, y1 = from.y + NH, x2 = to.x + NW / 2, y2 = to.y, midY = (y1 + y2) / 2;
+          const bothGt1 = (s.counts[n.id] || 0) > 1 && (s.counts[pid] || 0) > 1;
+          svg.appendChild(svgEl("path", {
+            d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
+            fill: "none",
+            stroke: selSet.has(pid) ? cSuc : (bothGt1 ? cWarn : (reach ? cMuted : cBorder)),
+            "stroke-width": selSet.has(pid) ? "2.2" : (bothGt1 ? "1.8" : "1"),
+            opacity: reach ? "0.9" : "0.25"
+          }));
+        }
+      }
+
+      // Nodes
+      for (const n of DAG3) {
+        const { x, y } = pos(n);
+        const cnt = s.counts[n.id] || 0;
+        const isRoot = rootSet.has(n.id), isSel = selSet.has(n.id), isAcc = accSet.has(n.id);
+        const isGt1 = cnt > 1;
+        const g = svgEl("g", { class: "svg-node" });
+        g.addEventListener("click", () => openNodeDrawer(n.id));
+
+        let stroke = cBorder, sw = 1.1, fill = cnt > 0 ? cCard : cContent;
+        if (isSel) { stroke = cSuc; sw = 2.8; }
+        else if (isRoot) { stroke = cPur; sw = 2.6; }
+        else if (isGt1) { stroke = cWarn; sw = 2.1; }
+        else if (isAcc && s.kind === "DONE") { stroke = cSuc; sw = 2.6; }
+
+        g.appendChild(svgEl("rect", {
+          x, y, width: NW, height: NH, rx: 7, fill, stroke, "stroke-width": sw,
+          opacity: cnt > 0 || (isAcc && s.kind === "DONE") ? "1" : "0.3"
+        }));
+
+        g.appendChild(svgEl("text", {
+          x: x + 8, y: y + 17, "font-size": "12", "font-family": "ui-monospace, monospace", "font-weight": "700",
+          fill: isSel || (isAcc && s.kind === "DONE") ? cSuc : (isRoot ? cPur : (isGt1 ? cWarn : cFg)),
+          opacity: cnt > 0 || isAcc ? "1" : "0.45"
+        }, n.id));
+        g.appendChild(svgEl("text", {
+          x: x + 8, y: y + 33, "font-size": "11", fill: cMuted,
+          opacity: cnt > 0 || isAcc ? "0.95" : "0.4"
+        }, n.short));
+
+        // Live path count pill
+        if (cnt > 0) {
+          const pillCol = isSel ? cSuc : (isGt1 ? cWarn : cMuted);
+          g.appendChild(svgEl("rect", { x: x + NW - 30, y: y - 7, width: 28, height: 16, rx: 8, fill: pillCol }));
+          g.appendChild(svgEl("text", { x: x + NW - 16, y: y + 5, "font-size": "10", "font-family": "ui-monospace, monospace", "font-weight": "700", "text-anchor": "middle", fill: cPriFg }, `×${cnt}`));
+        }
+        if (isSel || (isAcc && s.kind === "DONE")) {
+          g.appendChild(svgEl("rect", { x: x + 4, y: y - 8, width: 32, height: 15, rx: 4, fill: cSuc }));
+          g.appendChild(svgEl("text", { x: x + 20, y: y + 3, "font-size": "10", "font-weight": "700", "text-anchor": "middle", fill: cPriFg }, "CTE"));
+        } else if (isRoot) {
+          g.appendChild(svgEl("rect", { x: x + 4, y: y - 8, width: 38, height: 15, rx: 4, fill: cPur }));
+          g.appendChild(svgEl("text", { x: x + 23, y: y + 3, "font-size": "10", "font-weight": "700", "text-anchor": "middle", fill: cPriFg }, "ROOT"));
+        }
+        svg.appendChild(g);
+      }
+    }
+
+    function renderRight(s) {
+      const svg = document.getElementById("right-svg");
+      svg.innerHTML = "";
+      const rawW = 660, rawH = 520;
+      svg.setAttribute("width", Math.round(rawW * rightZoom));
+      svg.setAttribute("height", Math.round(rawH * rightZoom));
+      svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+
+      const cPri = cssVar("--primary"), cSuc = cssVar("--success"), cWarn = cssVar("--warning"), cPur = cssVar("--purple");
+      const cBorder = cssVar("--border"), cCard = cssVar("--card"), cContent = cssVar("--content"), cFg = cssVar("--fg"), cMuted = cssVar("--muted"), cPriFg = cssVar("--primary-fg");
+      document.getElementById("right-stats").textContent = `已发现 ${s.acc.length} / 4 个 CTE`;
+
+      const defs = svgEl("defs");
+      const mk = (id, col) => {
+        const m = svgEl("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
+        m.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: col }));
+        return m;
+      };
+      defs.appendChild(mk("ra-suc", cSuc));
+      svg.appendChild(defs);
+
+      // Top Pipeline State Box
+      svg.appendChild(svgEl("text", { x: 22, y: 26, "font-size": "13", "font-weight": "700", fill: cFg }, `第 ${s.iter} 轮外层迭代状态（Pass ${s.pass}）`));
+
+      // 1. Roots box
+      svg.appendChild(svgEl("rect", { x: 22, y: 38, width: 616, height: 54, rx: 10, fill: cContent, stroke: cPur, "stroke-width": "1.8" }));
+      svg.appendChild(svgEl("text", { x: 34, y: 58, "font-size": "12", "font-weight": "700", fill: cPur }, `本轮起点 branch_roots_to_scan (${s.roots.length} 个)`));
+      svg.appendChild(svgEl("text", { x: 34, y: 78, "font-size": "12", "font-family": "ui-monospace, monospace", fill: cFg }, `[ ${s.roots.join(", ")} ]`));
+
+      // 2. Pass A count > 1 summary
+      const gt1List = Object.entries(s.counts).filter(([, c]) => c > 1).sort((a, b) => b[1] - a[1]);
+      svg.appendChild(svgEl("rect", { x: 22, y: 106, width: 616, height: 74, rx: 10, fill: cContent, stroke: s.pass === "A" ? cWarn : cBorder, "stroke-width": s.pass === "A" ? "2.4" : "1.2" }));
+      svg.appendChild(svgEl("text", { x: 34, y: 126, "font-size": "12", "font-weight": "700", fill: cWarn }, `Pass A · 路径计数 count > 1 的节点 (${gt1List.length} 个)`));
+      const topTxt = gt1List.length === 0 ? "无任何节点 count > 1（准备收敛退出）" : gt1List.slice(0, 8).map(([k, v]) => `${k}(×${v})`).join("  ");
+      const restTxt = gt1List.length > 8 ? `… 另有 ${gt1List.length - 8} 个内部子算子（将被 Pass B 截断屏蔽）` : "";
+      svg.appendChild(svgEl("text", { x: 34, y: 148, "font-size": "12", "font-family": "ui-monospace, monospace", fill: cFg }, topTxt));
+      if (restTxt) svg.appendChild(svgEl("text", { x: 34, y: 168, "font-size": "11", fill: cMuted }, restTxt));
+
+      // 3. Pass B selected
+      svg.appendChild(svgEl("rect", { x: 22, y: 194, width: 616, height: 54, rx: 10, fill: cContent, stroke: s.pass === "B" ? cSuc : cBorder, "stroke-width": s.pass === "B" ? "2.4" : "1.2" }));
+      svg.appendChild(svgEl("text", { x: 34, y: 214, "font-size": "12", "font-weight": "700", fill: cSuc }, `Pass B · 沿路径首次截断选出的最大公共分支 root (${s.selected.length} 个)`));
+      svg.appendChild(svgEl("text", { x: 34, y: 234, "font-size": "12", "font-family": "ui-monospace, monospace", fill: cFg },
+        s.pass === "A" ? "等待进入 Pass B 截断…" : (s.selected.length ? `[ ${s.selected.join(", ")} ]` : "[]  →  空集！循环结束，返回最终 CTE 集合！")
+      ));
+
+      // Bottom: Accumulated CTE Dependency Topology
+      svg.appendChild(svgEl("text", { x: 22, y: 282, "font-size": "13", "font-weight": "700", fill: cFg }, "已发现 CTE 集合与嵌套依赖关系（点击任意 CTE 查看详情）"));
+      svg.appendChild(svgEl("rect", { x: 22, y: 294, width: 616, height: 210, rx: 12, fill: cCard, stroke: s.acc.length ? cSuc : cBorder, "stroke-width": "1.6", "stroke-dasharray": "5,4" }));
+
+      if (s.acc.length === 0) {
+        svg.appendChild(svgEl("text", { x: 330, y: 404, "font-size": "13", "text-anchor": "middle", fill: cMuted }, "尚未完成 Pass B 截断（点『下一步』查看 4 个 CTE 诞生）"));
+        return;
+      }
+
+      const cteNodes = [
+        { id: "sma_10001", alias: "sma_10001_cte", sub: "order_detail 源", x: 56, y: 318 },
+        { id: "sma_10002", alias: "sma_10002_cte", sub: "user 源", x: 400, y: 318 },
+        { id: "cm_8", alias: "cm_8_cte", sub: "user_signups", x: 400, y: 422 },
+        { id: "cm_9", alias: "cm_9_cte", sub: "orders_per_signup", x: 140, y: 422 }
+      ];
+      const byId = Object.fromEntries(cteNodes.map(c => [c.id, c]));
+      const edges = [
+        ["sma_10001", "cm_9"],
+        ["sma_10002", "cm_9"],
+        ["sma_10002", "cm_8"],
+        ["cm_8", "cm_9"]
+      ];
+      for (const [f, t] of edges) {
+        const a = byId[f], b = byId[t];
+        const x1 = f === "cm_8" ? a.x : a.x + 90, y1 = f === "cm_8" ? a.y + 26 : a.y + 52;
+        const x2 = f === "cm_8" ? b.x + 180 : b.x + 90, y2 = f === "cm_8" ? b.y + 26 : b.y;
+        svg.appendChild(svgEl("path", { d: `M ${x1} ${y1} L ${x2} ${y2}`, fill: "none", stroke: cSuc, "stroke-width": "2", "marker-end": "url(#ra-suc)" }));
+      }
+      for (const c of cteNodes) {
+        const isSelNow = s.selected.includes(c.id);
+        const g = svgEl("g", { class: "svg-node" });
+        g.addEventListener("click", () => openNodeDrawer(c.id));
+        g.appendChild(svgEl("rect", { x: c.x, y: c.y, width: 180, height: 52, rx: 9, fill: cContent, stroke: isSelNow ? cPri : cSuc, "stroke-width": isSelNow ? "2.6" : "1.8" }));
+        g.appendChild(svgEl("text", { x: c.x + 12, y: c.y + 21, "font-size": "12", "font-family": "ui-monospace, monospace", "font-weight": "700", fill: cSuc }, c.alias));
+        g.appendChild(svgEl("text", { x: c.x + 12, y: c.y + 39, "font-size": "12", fill: cMuted }, `${c.id} · ${c.sub}`));
+        svg.appendChild(g);
+      }
+    }
+
+    function openNodeDrawer(id) {
+      const n = dag3ById[id];
+      if (!n) return;
+      const children = DAG3.filter(x => x.parents.includes(id)).map(x => x.id);
+      const isFinalCte = ["cm_9", "sma_10001", "sma_10002", "cm_8"].includes(id);
+      const c1 = ITER_CACHE[1].counts[id] || 0, c2 = ITER_CACHE[2].counts[id] || 0, c3 = ITER_CACHE[3].counts[id] || 0, c4 = ITER_CACHE[4].counts[id] || 0;
+
+      let verdict = "";
+      if (isFinalCte) {
+        verdict = `★ 最终入选 CTE（${id}_cte）！在 Iter 1 路径计数高达 ×${c1}，且在 Pass B 中是路径上离出口最近的第一个公共节点，因此被选中作为最大公共分支根。`;
+      } else if (c1 > 1) {
+        verdict = `✗ 虽在 Iter 1 计数为 ×${c1} (>1)，但最终未选作 CTE！原因：Pass B 在它下游的公共根（如 cm_9 / cm_8 / sma_10001 / sma_10002）处已提前截断；并且进入下一轮重计后（Iter 2 计数 ×${c2}），证明它已被外层 CTE 完整封装或被源变换节点截断，无需单独建 CTE。`;
+      } else {
+        verdict = `✗ 未入选 CTE：全图从 wrd_1 出发只有 1 条路径到达它（Iter 1 计数 ×1），不属于共享公共分支。`;
+      }
+
+      document.getElementById("nd-id").textContent = id;
+      document.getElementById("nd-type").textContent = isFinalCte ? `选中 CTE (${id}_cte)` : (c1 > 1 ? "被截断的内部共享节点" : "单路径普通节点");
+      document.getElementById("nd-title").textContent = `${id} · ${n.short}`;
+      document.getElementById("nd-desc").textContent = verdict;
+      document.getElementById("nd-detail").textContent = `4 轮迭代路径可达计数记录：\n  Iter 1 (从 wrd_1): ×${c1}\n  Iter 2 (从 4 CTE): ${c2 ? "×" + c2 : "— (不可达)"}\n  Iter 3 (从 3 CTE): ${c3 ? "×" + c3 : "— (不可达)"}\n  Iter 4 (从 sma_10002): ${c4 ? "×" + c4 : "— (不可达)"}`;
+      document.getElementById("nd-parents").innerHTML = n.parents.length ? n.parents.map(p => `<button class="btn btn-sm mono" onclick="openNodeDrawer('${p}')">← ${p} (${dag3ById[p].short})</button>`).join("") : `<span class="muted">无父节点（物理源表）</span>`;
+      document.getElementById("nd-children").innerHTML = children.length ? children.map(c => `<button class="btn btn-sm mono" onclick="openNodeDrawer('${c}')">→ ${c} (${dag3ById[c].short})</button>`).join("") : `<span class="muted">顶层终点出口</span>`;
+      document.getElementById("drawer-backdrop").classList.add("open");
+      document.getElementById("node-drawer").classList.add("open");
+    }
+    function closeDrawer() {
+      document.getElementById("drawer-backdrop").classList.remove("open");
+      document.getElementById("node-drawer").classList.remove("open");
+    }
+
+    function render() {
+      const s = STEPS[currentStep - 1];
+      document.getElementById("step-counter").textContent = `Step ${currentStep} / ${STEPS.length}`;
+      document.getElementById("step-slider").value = currentStep;
+      document.getElementById("step-tag").textContent = s.tag;
+      document.getElementById("btn-prev").disabled = currentStep === 1;
+      document.getElementById("btn-next").disabled = currentStep === STEPS.length;
+      document.getElementById("cur-id").textContent = `Step ${currentStep}`;
+      const kb = document.getElementById("cur-kind");
+      kb.textContent = s.tag;
+      kb.className = s.kind === "DONE" || s.kind === "SELECT" ? "badge badge-success" : "badge badge-warning";
+      document.getElementById("cur-title").textContent = s.title;
+      document.getElementById("cur-meta").textContent = s.meta;
+      document.getElementById("cur-points").innerHTML = s.points.map(p => `<li>${p}</li>`).join("");
+      document.getElementById("cur-code").textContent = s.code;
+      renderLeft(s);
+      renderRight(s);
+    }
+
+    function jumpStep(n) { stopPlay(); goToStep(n); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    function goToStep(n) { currentStep = Math.max(1, Math.min(STEPS.length, n)); render(); }
+    function stopPlay() { if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("btn-play").textContent = "▶ 自动播放"; } }
+    function togglePlay() {
+      if (playTimer) stopPlay();
+      else {
+        if (currentStep >= STEPS.length) goToStep(1);
+        document.getElementById("btn-play").textContent = "⏸ 暂停播放";
+        playTimer = setInterval(() => { if (currentStep >= STEPS.length) stopPlay(); else goToStep(currentStep + 1); }, Number(document.getElementById("speed-select").value) || 1600);
+      }
+    }
+
+    document.getElementById("btn-prev").onclick = () => { stopPlay(); goToStep(currentStep - 1); };
+    document.getElementById("btn-next").onclick = () => { stopPlay(); goToStep(currentStep + 1); };
+    document.getElementById("btn-reset").onclick = () => { stopPlay(); goToStep(1); };
+    document.getElementById("btn-play").onclick = togglePlay;
+    document.getElementById("speed-select").onchange = () => { if (playTimer) { stopPlay(); togglePlay(); } };
+    document.getElementById("step-slider").oninput = (e) => { stopPlay(); goToStep(Number(e.target.value)); };
+    document.querySelectorAll(".jump-btn").forEach(b => b.onclick = () => { stopPlay(); goToStep(Number(b.dataset.jump)); });
+    document.getElementById("l-zoom-in").onclick = () => { leftZoom = Math.min(1.4, +(leftZoom + 0.1).toFixed(2)); document.getElementById("l-zoom-label").textContent = Math.round(leftZoom * 100) + "%"; render(); };
+    document.getElementById("l-zoom-out").onclick = () => { leftZoom = Math.max(0.45, +(leftZoom - 0.1).toFixed(2)); document.getElementById("l-zoom-label").textContent = Math.round(leftZoom * 100) + "%"; render(); };
+    document.getElementById("r-zoom-in").onclick = () => { rightZoom = Math.min(1.4, +(rightZoom + 0.1).toFixed(2)); document.getElementById("r-zoom-label").textContent = Math.round(rightZoom * 100) + "%"; render(); };
+    document.getElementById("r-zoom-out").onclick = () => { rightZoom = Math.max(0.55, +(rightZoom - 0.1).toFixed(2)); document.getElementById("r-zoom-label").textContent = Math.round(rightZoom * 100) + "%"; render(); };
+    document.getElementById("btn-theme").onclick = () => { const d = document.documentElement.classList.toggle("dark"); document.getElementById("btn-theme").textContent = d ? "☀️ 浅色" : "🌙 深色"; render(); };
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); else if (e.key === "ArrowRight") { stopPlay(); goToStep(currentStep + 1); } else if (e.key === "ArrowLeft") { stopPlay(); goToStep(currentStep - 1); } else if (e.key === " ") { e.preventDefault(); togglePlay(); } });
+
+    render();
+  </script>
+
+  <div id="drawer-backdrop" class="drawer-backdrop" onclick="closeDrawer()"></div>
+  <aside id="node-drawer" class="drawer" aria-label="节点详情">
+    <div class="drawer-head">
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        <div class="badge-row">
+          <span id="nd-id" class="badge badge-primary mono">sma_10001</span>
+          <span id="nd-type" class="badge mono">选中 CTE</span>
+        </div>
+        <h3 id="nd-title" style="font-size:16px;">节点详情</h3>
+      </div>
+      <button class="btn btn-sm" onclick="closeDrawer()">✕ 关闭</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">CTE 判定结论与原因</span>
+        <p id="nd-desc" style="margin:0;font-size:13px;white-space:pre-line;"></p>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">上游父节点 (parent_nodes，点击继续追踪)</span>
+        <div id="nd-parents" class="chip-row"></div>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">下游消费节点 (consumers，点击继续追踪)</span>
+        <div id="nd-children" class="chip-row"></div>
+      </div>
+      <div class="drawer-sec">
+        <span class="drawer-sec-title">4 轮迭代真实路径到达计数</span>
+        <pre id="nd-detail" class="code-box"></pre>
+      </div>
+    </div>
+  </aside>
+</body>
+</html>

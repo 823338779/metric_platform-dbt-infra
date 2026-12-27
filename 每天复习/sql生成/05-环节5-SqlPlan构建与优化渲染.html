@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>环节 ④ · SqlPlan 构建与优化渲染（DAG 3 → 48 步建树 + CTE + O5 折叠）</title>
+  <title>环节 ⑤ · SqlPlan 构建与优化渲染（DAG 3 → 48 步建树 + CTE + O5 折叠）</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -286,7 +286,8 @@
         <a class="nav-pill" href="./01-环节1-指标依赖图构建.html">环节 ① · 指标依赖图 (DAG 1)</a>
         <a class="nav-pill" href="./02-环节2-数据流展开.html">环节 ② · 数据流展开 (DAG 2)</a>
         <a class="nav-pill" href="./03-环节3-同源扫描合并优化.html">环节 ③ · 同源合并 (DAG 3)</a>
-        <a class="nav-pill active" href="./04-环节4-SqlPlan构建与优化渲染.html">环节 ④ · SqlPlan 与 O5 渲染</a>
+        <a class="nav-pill" href="./04-环节4-CTE公共分支发现.html">环节 ④ · CTE 公共分支发现</a>
+        <a class="nav-pill active" href="./05-环节5-SqlPlan构建与优化渲染.html">环节 ⑤ · SqlPlan 与 O5 渲染</a>
       </div>
       <div class="controls">
         <a class="btn btn-sm" href="./case-10.sql" target="_blank">完整 SQL (337行) ↗</a>
@@ -299,7 +300,7 @@
       <div class="header-top">
         <div class="title-wrap">
           <div class="badge-row">
-            <span class="badge badge-primary">环节 ④ 独立解析页 · 48 步 DFS + 挂 WITH + O5 折叠</span>
+            <span class="badge badge-primary">环节 ⑤ 独立解析页 · 48 步 DFS + 挂 WITH + O5 折叠</span>
             <span class="mono muted">dataflow_to_sql.py · dataflow_to_cte.py · dataflow_to_subquery.py</span>
           </div>
           <h1>
