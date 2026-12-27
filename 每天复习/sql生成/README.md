@@ -2,6 +2,8 @@
 
 以 [case 10 综合查询](../../vendor/metricflow/custom_tests/rendered_query_1/test_rendered_query_1.py#L256) 为例。打开[交互拓扑图](./index.html)，先看默认选中的 `orders_per_signup`，再切换到“数据流骨架”。选中节点时突出它的直接连线，切换视图会保留所选指标。
 
+[第 7 章 · SQL Visitor](#sql-visitor) 从优化后的 48 个数据流节点接着讲。也可以直接打开[逐节点转换页](./sql-dag.html)或[查看初始 SQL 图](./sql-dag.html#graph)。
+
 **所有图都从上往下读。** 在指标依赖图里，一条箭头表示“上面需要下面”。在数据流图里，一条箭头表示“上面的结果交给下面”。每张图独立编号，同层表示计算角色相同或处于相近的处理阶段。层号是本笔记的排版标记，不能用来判断数据库的执行顺序。
 
 | 图层 | [指标依赖图](./diagrams/01-metric-dag.png) | [数据流骨架](./diagrams/02-dataflow.png) |
@@ -621,27 +623,388 @@ control = engine.explain(replace(request, dataflow_plan_optimizations=frozenset(
 | [配对器 L390](../../vendor/metricflow/metricflow/dataflow/optimizer/source_scan/cm_branch_combiner.py#L390) | 看两次成功创建的 `combined_node.computed_metric_specs`，先两列再三列 |
 | [SourceScanOptimizer L316](../../vendor/metricflow/metricflow/dataflow/optimizer/source_scan/source_scan_optimizer.py#L316) | 顶层 `combined_parent_branches` 的五个末端依次为 `cm_10, cm_9, cm_15, cm_8, cm_13` |
 
-## 7. 生成 SQL 计划、渲染文本
+<a id="sql-visitor"></a>
 
-[执行计划转换器](../../vendor/metricflow/metricflow/execution/dataflow_to_execution.py#L145) 从 `sink_node.accept(self)` 开始。[结果出口的 Visitor](../../vendor/metricflow/metricflow/execution/dataflow_to_execution.py#L104) 做三件事，生成 SQL 计划、渲染 SQL、封装 `SelectSqlQueryToDataTableTask`。
+## 7. 从 48 个 Dataflow 算子到 SQL DAG
 
-1. [选择 CTE](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L129)。本例 O5 选择两个输入来源、注册数和比值，即 `sma_10001_cte`、`sma_10002_cte`、`cm_8_cte`、`cm_9_cte`。
-2. [访问数据流图](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L214)。SQL Visitor 从输出端递归取父节点结果，用 `SqlDataSet` 携带列的语义实例和 SQL 节点。例如 `am_0` 得到聚合投影与分组，计算比值时会创建 [除法表达式](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L651)。
-3. [优化 SQL 计划](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L258)。本次实际顺序与规模见下表。这里计算的是 SQL 节点，跟上一步的 48 个数据流节点分开计数。
-4. [SQL 渲染器](../../vendor/metricflow/metricflow/sql/render/sql_plan_renderer.py#L54) 遍历 SQL 计划输出文本，其中 [比值表达式渲染](../../vendor/metricflow/metricflow/sql/render/expr_renderer.py#L365) 添加类型转换与分母保护。[测试夹具](../../vendor/metricflow/custom_tests/rendered_query_1/conftest.py) 配置 PostgreSQL 渲染器，内存 SQLite 仅供测试客户端初始化。`explain()` 不执行这条业务查询。
+[打开转换导读](./sql-dag.html) · [从第 1 次返回开始](./sql-dag.html#rss_10001) · [看 15 层初始图](./sql-dag.html#graph) · [看 8 层 O5 图](./sql-dag.html#final) · [打开完整 SQL](./case-10.sql)
 
-| 优化阶段 | SQL 节点 | SELECT | 所有 SELECT 的投影列总数 |
-| --- | ---: | ---: | ---: |
-| 初始 SQL 计划 | 77 | 59 | 980 |
-| SqlColumnPrunerOptimizer | 77 | 59 | 254 |
-| SqlRewritingSubQueryReducer | 42 | 24 | 108 |
-| SqlTableAliasSimplifier | 42 | 24 | 108 |
+上一章结束时，`wrd_1` 已经能沿着 `parent_nodes` 找到整个数据流。现在想回答一个更具体的问题。**订单明细里的 `line_amount` 究竟怎样变成按日期、地区、VIP 分组的 `gross_revenue`？** 先看 [第 32 次返回 am_6](./sql-dag.html#am_6)，再用「上一步」和「下一步」对比前后两层。
 
-打开 [SQL 对照阅读](./index.html#sql) 或 [原始文件](./case-10.sql)。建议先在第 131–141 行确认最终列顺序，再从第 148 行的 `orders_per_signup * 100` 追到第 156 和 166 行共同引用的 `cm_9_cte`。第 66 行是除法及 `NULLIF`，第 84 行是分子的 `SUM`，第 40 行是分母的 `SUM`。最后回到第 336–337 行看全局 `ORDER BY` 和 `LIMIT 20`。
+| 观察位置 | 现在有哪些列 | 谁决定这些列怎样产生 |
+| --- | --- | --- |
+| `DataflowPlanNode` | 请求的指标输入、维度、时间等语义规格 | Builder 已经选好来源、关联路径、过滤与聚合的相对位置 |
+| `SqlDataSet.instance_set` | 本层输出的实例、各自关联的列名、指标输入的聚合状态 | 本层 Visitor 变换父结果的实例集合 |
+| `SqlDataSet.sql_node` | 产生这些列的 SQL 计划节点 | SELECT 列、FROM、JOIN、WHERE、GROUP BY 等对象 |
+| `SqlPlan.render_node` | 优化后保留下来的根查询 | SQL 优化器裁列、合并查询层、简化别名，渲染器据此生成 SQL 文本 |
+
+这里的 `SqlDataSet` 是编译期对象。里面没有一条条订单数据。下游需要同时知道“金额这一列现在叫什么、是否已聚合”和“要从哪个查询取这列”。这就是它同时携带两部分信息的原因。
+
+### 7.1　从哪里进入，谁递归，谁创建 SQL
+
+[执行计划转换器](../../vendor/metricflow/metricflow/execution/dataflow_to_execution.py#L145) 先对出口做 `sink_node.accept(self)`。[结果出口的处理方法](../../vendor/metricflow/metricflow/execution/dataflow_to_execution.py#L104) 请求 SQL 计划，拿到计划后再渲染并封装 `SelectSqlQueryToDataTableTask`。本章看其中请求 SQL 计划这一步。
+
+1. [`convert_to_sql_plan`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L129) 根据优化选项选择 CTE 和 SQL 优化器。本例走 PostgreSQL O5。[`find_common_branches`](../../vendor/metricflow/metricflow/dataflow/dataflow_plan_analyzer.py#L24) 从出口按路径计数，再沿每条路径取最先遇到的共享算子。以选出的公共分支为新起点继续找内部共享，得到 `sma_10001`、`sma_10002`、`cm_8`、`cm_9`。
+2. [`convert_using_specifics` 开头的 `pending_nodes` 循环](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L185) 校验维值映射的位置。如果在这里打断点，会看到它走过全图，但还拿不到本次 SQL 转换的结果。
+3. [分派入口](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L202) 有两个分支。没有 CTE 候选时调用 `DataflowNodeToSqlSubqueryVisitor.get_output_data_set(sink)`。本例创建其子类 `DataflowNodeToSqlCteVisitor`，在第 220 行直接调用 `dataflow_plan_node.accept(to_sql_cte_visitor)`，此时的节点就是 `wrd_1`。
+4. 转换返回后，[把生成的 CTE 定义挂进根 SELECT](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L221)，然后[依次运行 SQL 优化器](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L258)，最终返回的 `ConvertToSqlPlanResult` 里包含 `SqlPlan` 和展示列信息。
+
+把调用方向和结果返回方向分开看。下面仅展开第一次请求的路径，`cao_3` 还有四路输入，`cao_2` 和 `jso_0` 各还有一路。
+
+```text
+请求上游结果，按调用顺序从左向右读
+
+wrd_1 → obl_1 → cao_3 → cm_10 → cm_9 → cao_2 → cm_7 → am_0
+                                                        ↓
+rss_10001 ← sma_10001 ← ctr_0 ← jso_0 ← pfe_1 ← wcc_0 ← pfe_2
+
+最先返回的几份结果，按完成顺序从上往下读
+
+01  rss_10001  →  ss_158                   订单源
+02  sma_10001  →  ss_159 定义体             统一指标时间
+                  cte_0  定义
+                  ss_160 读取层             交给 ctr_0
+03  ctr_0      →  ss_161                   限制下单日
+04  rss_10004  →  ss_162                   转向用户源
+05  sma_10002  →  ss_163 / cte_1 / ss_164  统一注册时间
+06  pfe_0      →  ss_165                   取用户键和两列属性
+07  jso_0      →  ss_166                   左右都齐了，才能关联
+```
+
+所以 `wrd_1` 最早被请求，最后才返回。页面按**返回顺序**编号，避免把 `accept` 被调用的时间和对应 SQL 已构造完成的时间混在一起。
+
+### 7.2　以 `am_6` 看一次完整的 Visitor 分派
+
+先读清楚四段很短的代码。以下省略了日志、无关参数和异常路径，保留本例实际使用的方法名与调用关系。
+
+**第一步，节点选择方法。** [`AggregateSimpleMetricInputsNode.accept`](../../vendor/metricflow/metricflow/dataflow/nodes/aggregate_simple_metric_inputs.py#L53) 只知道自己是哪个算子。它把自己传给传入的 Visitor。
+
+```python
+return visitor.visit_aggregate_simple_metric_inputs_node(self)
+```
+
+**第二步，子类决定是否包装成 CTE。** [CTE Visitor 的同名方法](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_cte.py#L202) 先把基类方法作为参数交给 `_default_handler`。注意这里传的是绑定方法，还没有执行它。
+
+```python
+return self._default_handler(
+    node=node,
+    node_to_select_subquery_function=super().visit_aggregate_simple_metric_inputs_node,
+    use_column_orderer=False,
+)
+```
+
+[`_default_handler`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_cte.py#L139) 先检查已有 CTE 生成记录。若没有记录，就在第 146 行执行 `node_to_select_subquery_function(node)` 创建本层查询。`am_6` 不在 CTE 候选集合中，基类返回的 `SqlDataSet` 会原样交给下游。像 `cm_9` 这样的共享节点还要多走第 7.5 节的包装逻辑。
+
+**第三步，基类先找父结果。** [聚合方法第 550 行](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L550) 执行 `self.get_output_data_set(node.parent_node)`，当前父节点是 `pfe_21`。进入[通用的取数方法](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L218)可见关键控制流。
+
+```python
+if node not in self._node_to_output_data_set:
+    result = node.accept(self)
+    self._node_to_output_data_set[node] = result
+    return result
+
+return self._node_to_output_data_set[node].with_copied_sql_node()
+```
+
+这里的 `self` 仍然是同一个 CTE Visitor。`super()` 让本层执行基类的聚合逻辑，递归请求父节点时仍会分派到子类。因此嵌套很深的 `sma_10001` 也能被识别成 CTE。第一次走到 `pfe_21` 时先完成它的转换，取得 `ss_201`，此后才继续执行聚合方法。
+
+**第四步，本层生成两份相互对应的信息。** [第 551–580 行](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L551) 将指标输入状态更新为 `COMPLETE`，规范列名，附加空值填充值，再调用 `CreateAggregatedSimpleMetricInputsTransform`。[它从指标定义读取 `simple_metric_input.agg`](../../vendor/metricflow/metricflow/plan_conversion/instance_set_transforms/aggregated_simple_metric_input.py#L84)，[另外为非指标输入生成分组列](../../vendor/metricflow/metricflow/plan_conversion/instance_set_transforms/aggregated_simple_metric_input.py#L121)。[第 583 行](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L583) 把两部分装入返回对象。
+
+```python
+return SqlDataSet(
+    instance_set=aggregated_instance_set,
+    sql_select_node=SqlSelectStatementNode.create(
+        description=node.description,
+        select_columns=create_columns_result.select_column_set.columns_in_default_order,
+        from_source=from_data_set.checked_sql_select_node,
+        from_source_alias=from_data_set_alias,
+        group_bys=create_columns_result.group_by_column_set.columns_in_default_order,
+    ),
+)
+```
+
+注意 `from_source` 存的是父节点的 SQL 对象，`from_source_alias` 才是本层引用它时使用的名字。这样一赋值，SQL 图上就有了 `ss_201 → ss_202` 这条边。
+
+[`SqlSelectStatementNode.create` 第 109 行](../../vendor/metricflow/metricflow/sql/sql_select_node.py#L109) 直接解释了图的拓扑。
+
+```python
+parent_nodes = (from_source,) + tuple(x.right_source for x in join_descs) + cte_sources
+```
+
+- 一个普通投影或聚合通常有一个 FROM 父节点。
+- 一次维度关联有左边的 FROM 和右边的 JOIN 输入。五路合并有五个父节点。
+- 根 SELECT 还会挂上四个 WITH 定义。读取时用 `SqlTableNode` 的表名关联这些定义。
+- `SUM`、`COALESCE`、`WHERE` 条件和排序表达式放在各自的字段里。它们有自己的表达式结构，统计这张 SQL 计划图时不另算为 `parent_nodes`。
+
+### 7.3　追踪 `line_amount`，从订单表到三个 SUM
+
+在[订单分支](./sql-dag.html#ctr_8)里，观察 `ss_` 编号时要区分三个名字。以 `ss_202` 为例，它自己的编号是 `ss_202`，FROM 引用的父查询编号是 `ss_201`，本层给父查询起的别名是 `subq_36`。数字之间没有换算关系。
+
+```text
+层级    订单输入                              用户维度
+ L1     sma_10001_cte                         sma_10002_cte
+ L2     ss_191  第 24 步读订单 CTE           ss_193  第 26 步读用户 CTE
+ L3     ss_192  ctr_8  限制下单日              ss_194  pfe_19 选 user、region、vip_flag
+                    └─────────────┬─────────────┘
+ L4                      ss_195   jso_5   按 user 左关联
+ L5                      ss_197   wcc_7   采用 pfe_20 的改名投影
+ L6                      ss_200   wcc_7   WHERE，恢复指标输入列名
+ L7                      ss_201   pfe_21  保留三个键与三项输入
+ L8                      ss_202   am_6    三个 SUM，共用三个 GROUP BY 键
+ L9                      ss_203   cm_15   形成三个可供合并的指标
+```
+
+**订单日与注册日怎样分开？** [`rss_10001`](./sql-dag.html#rss_10001) 复制已有的源 SELECT。`line_amount` 对应 `__gross_revenue`，`quantity` 对应 `__units_sold`，常量 `1` 对应 `__order_lines`。`sma_10001` 将 `ordered_on__day` 映射成 `metric_time__day`，`ctr_8` 过滤下单日。用户侧的 `sma_10002` 也有自己的 `metric_time__day`，来源却是 `registered_on__day`。`pfe_19` 只投影用户实体和两个属性，关联用户时不会加上“注册日等于下单日”这样的条件。
+
+**原来 Dataflow 上的 JOIN 怎样落到 SQL？** [`visit_join_on_entities_node`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L443) 先取 `left_node`，再遍历 `join_targets`，逐个取 `join_node`。`SqlPlanJoinBuilder` 利用两侧语义实例找到实体键。对[`jso_5`](./sql-dag.html#jso_5)，实际生成的 `ss_195` 如下，编号用于指代子查询对象。
+
+```sql
+-- 结构简写，省略其余投影列
+SELECT subq_30.__gross_revenue,
+       subq_32.region   AS user__region,
+       subq_32.vip_flag AS user__vip_flag
+FROM ss_192 AS subq_30
+LEFT OUTER JOIN ss_194 AS subq_32 ON subq_30.user = subq_32.user
+```
+
+左表已有 48 列，右侧带来两个维度，输出 50 列。实体路径让下游可以通过 `user__region` 区分来源。这里获得维度，后面是否保留该行还取决于 `WHERE`。
+
+**为什么单步调试看到 `ss_196`，初始图里却是 `ss_197`？** [`pfe_20`](./sql-dag.html#pfe_20) 投影六列并返回 `ss_196`。接下来[`wcc_7`](./sql-dag.html#wcc_7) 用 [`rename_via_subquery`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L979) 重建内层投影，临时用 `gross_revenue` 等名称替代 `__gross_revenue`。改名后的 `ss_197` 仍从 `ss_195` 读取。外层 `ss_200` 添加 `(user__region IN ('east', 'west')) AND (user__vip_flag)` 并恢复双下划线。两套观察方式如下。
+
+```text
+函数返回      pfe_20 → ss_196                 wcc_7 → ss_200
+可达的父边    ss_195 → ss_197（改名投影）→ ss_200（过滤）→ ss_201
+```
+
+**何时把金额真正包进 SUM？** 对比这三次相邻返回。行数列的 `SUM` 加的是每行的 `1`，金额列加的是明细金额，件数列加的是数量。
+
+| 返回 | 金额对应的语义实例 | 此层金额列的表达式 | 分组列数 |
+| --- | --- | --- | ---: |
+| [31 · `pfe_21 → ss_201`](./sql-dag.html#pfe_21) | `SimpleMetricInputInstance / NON_AGGREGATED` | `subq_35.__gross_revenue AS __gross_revenue` | 0 |
+| [32 · `am_6 → ss_202`](./sql-dag.html#am_6) | `SimpleMetricInputInstance / COMPLETE` | `SUM(subq_36.__gross_revenue) AS __gross_revenue` | 3 |
+| [33 · `cm_15 → ss_203`](./sql-dag.html#cm_15) | `MetricInstance` | `subq_37.__gross_revenue AS gross_revenue` | 0 |
+
+```sql
+-- ss_202 的结构简写，完整 FROM 子查询以 ss_201 表示
+SELECT subq_36.metric_time__day,
+       subq_36.user__region,
+       subq_36.user__vip_flag,
+       SUM(subq_36.__gross_revenue) AS __gross_revenue,
+       SUM(subq_36.__order_lines)   AS __order_lines,
+       SUM(subq_36.__units_sold)    AS __units_sold
+FROM ss_201 AS subq_36
+GROUP BY subq_36.metric_time__day, subq_36.user__region, subq_36.user__vip_flag
+```
+
+这也解释了前一章的优化价值。三个指标已经在数据流阶段合并到同一个 `am_6`，本轮 Visitor 访问它一次就构建了三个聚合表达式。最终 SQL 第 185–187 行里投影顺序、列名有所变化，可以对照优化后的 [`ss_440`](./sql-dag.html#o5-ss_440)。
+
+### 7.4　不同种类的指标怎样生成不同的表达式
+
+[`visit_compute_metrics_node`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L596) 从父结果读列，遍历 `node.computed_metric_specs`，按指标定义选择表达式。六个 `ComputeMetricsNode` 在本例中分成三种情况。
+
+| 节点 | 上游 | 处理思路 |
+| --- | --- | --- |
+| [`cm_7`](./sql-dag.html#cm_7) | `am_0` 的订单明细计数 | 简单指标，把 `__order_lines` 作为 `order_lines` 交给比值分子 |
+| [`cm_8`](./sql-dag.html#cm_8) | `am_1` 的注册计数 | 简单指标，把 `__user_signups` 作为 `user_signups`，供比值分母和最终报表共享 |
+| [`cm_9`](./sql-dag.html#cm_9) | `cao_2` 已对齐的两个计数 | [比值分支](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L651) 用两个列引用建立 `SqlRatioComputationExpression`，输出 `orders_per_signup` |
+| [`cm_10`](./sql-dag.html#cm_10) | `cm_9` 的比值 | [派生分支](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L697) 将指标定义中的 `orders_per_signup * 100` 放进 `SqlStringExpression`，输出 `signup_index` |
+| [`cm_15`](./sql-dag.html#cm_15) | `am_6` 的三列聚合结果 | [简单指标分支](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L665) 在同一 SELECT 里生成金额、件数、明细数三个列引用 |
+| [`cm_13`](./sql-dag.html#cm_13) | 补日期并过滤后的 `wcc_5` | 简单指标配置了填充值，生成 `COALESCE(subq_56.__calendar_order_lines, 0)` |
+
+**为什么 `cm_9` 前面必须有 `cao_2`？** 分子按下单日聚合，分母按注册日聚合，两边只有在日、地区、VIP 三个键对齐以后才能在同一行相除。[`cao_2`](./sql-dag.html#cao_2) 把 `ss_174` 和 `ss_185` 接到 `ss_186`，生成一次 `FULL OUTER JOIN`。它对三个键做 `COALESCE`，按合并键分组并对已聚合值取 `MAX`。接下来 `ss_187` 才能在同一个 `subq_25` 作用域里同时引用两个指标。
+
+```sql
+-- cm_9 的表达式在 PostgreSQL 下的渲染结果
+CAST(subq_25.order_lines AS DOUBLE PRECISION)
+  / CAST(NULLIF(subq_25.user_signups, 0) AS DOUBLE PRECISION)
+  AS orders_per_signup
+```
+
+[比值表达式渲染器](../../vendor/metricflow/metricflow/sql/render/expr_renderer.py#L365) 负责类型转换和分母保护。分母为 0 时，`NULLIF` 返回 NULL。调试 `cm_9` 的 Visitor 时，应先看分子、分母两个表达式子节点。到渲染阶段再看具体 SQL 方言的写法。
+
+### 7.5　从 `cm_9` 理解 CTE、缓存与多次读取
+
+**最值得单步跟的一段是连续的第 20–23 次返回。** 同一个比值，既要参与计算指数，又要在最终报表直接输出。
+
+| 返回顺序 | Dataflow | 发生了什么 | 交给谁 |
+| --- | --- | --- | --- |
+| [20](./sql-dag.html#cao_2) | `cao_2` | 分子分母对齐，返回 `ss_186` | `cm_9` |
+| [21](./sql-dag.html#cm_9) | `cm_9` | 基类生成 `ss_187`，外层创建 `cte_3` 并返回首个读取 `ss_188` | `cm_10` |
+| [22](./sql-dag.html#cm_10) | `cm_10` | 从 `ss_188` 取比值，乘 100，返回 `ss_189` | `cao_3` 第一份输入 |
+| [23](./sql-dag.html#return-23) | 再次请求 `cm_9` | 命中父结果缓存，复制 `ss_188` 的读取结构得到 `ss_190` | `cao_3` 第二份输入 |
+
+这两个地方都有缓存，断点应放在不同位置。
+
+- [`_node_to_output_data_set`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L227) 是取上游结果时查的缓存，存的是整个转换返回值。本例的 7 次重复读取都在这里命中。第 23 次调用在第 232 行直接走 [`with_copied_sql_node()`](../../vendor/metricflow/metricflow/dataset/sql_dataset.py#L64)，共享实例集合并复制 SQL 读取节点，因此不会再次进入 `cm_9.accept`。
+- [`_node_to_cte_generation_result`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_cte.py#L139) 由 CTE Visitor 管理，保存已生成的定义、读取所需的列和语义实例。第一次处理 `cm_9` 时，[`SqlCteNode.create`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_cte.py#L165) 把 `ss_187` 包成名为 `cm_9_cte` 的定义。[`get_sql_data_set`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_cte.py#L70) 再创建从这个名字读取的 SELECT。定义最终由转换器集中挂到根部。
+
+下图同时列出定义和两条读取链。相同表名负责把它们联系起来，因此 `ss_188` 的直接父节点是 `tfc_88`。如果沿真实父边一直找 `cte_3`，要从根节点的 `cte_sources` 进入。
+
+```text
+          定义分支                指数使用比值              报表直接使用比值
+    ss_186   对齐两个计数       tfc_88   cm_9_cte          tfc_89   cm_9_cte
+       ↓                          ↓                          ↓
+    ss_187   计算比值          ss_188   首次读取           ss_190   复制读取
+       ↓                          ↓                          │
+    cte_3    cm_9_cte         ss_189   乘 100               │
+       ┆                          └────────────┬─────────────┘
+       ┆                                    ss_229  合并五路
+       ┆                                       ↓
+       ┆                                    ss_230  排序限行
+       ┆                                       ↓
+       └┄┄┄┄┄┄┄┄┄┄┄ WITH 定义 ┄┄┄┄┄┄┄┄┄┄→ ss_232  根 SELECT
+```
+
+| 共享节点 | 定义体 | WITH 包装 | 初次读取 | 复制读取 | 使用者，顺序对应左侧各次读取 |
+| --- | --- | --- | --- | --- | --- |
+| [`sma_10001`](./sql-dag.html#sma_10001) | `ss_159` | `cte_0` | `ss_160` | `ss_191`、`ss_205` | `ctr_0`、`ctr_8`、`ctr_4` |
+| [`sma_10002`](./sql-dag.html#sma_10002) | `ss_163` | `cte_1` | `ss_164` | `ss_175`、`ss_193`、`ss_207` | `pfe_0`、`ctr_1`、`pfe_19`、`pfe_11` |
+| [`cm_8`](./sql-dag.html#cm_8) | `ss_184` | `cte_2` | `ss_185` | `ss_204` | `cao_2`、`cao_3` |
+| [`cm_9`](./sql-dag.html#cm_9) | `ss_187` | `cte_3` | `ss_188` | `ss_190` | `cm_10`、`cao_3` |
+
+四个定义共被引用 11 次。图中出现多份读取对象，允许后面的列裁剪器独立跟踪各处需要什么列。CTE 的定义只写一次，数据库是否在物理执行时物化它由数据库决定。
+
+### 7.6　时间脊、五路合并和最终出口
+
+先看[`jts_0`](./sql-dag.html#jts_0)。[取父结果的顺序](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1481) 是先 `metric_source_node` 后 `time_spine_node`，等到生成 SQL 时，谁站在 JOIN 左边取决于要保留哪一侧的日期。
+
+| 输入 | 如何生成 | 在 `ss_222` 中的位置 |
+| --- | --- | --- |
+| `am_4 → ss_216` | 订单按天、地区、VIP 聚合日历订单行数 | 右侧 `LEFT OUTER JOIN ss_216 AS subq_48`，提供地区、VIP、行数 |
+| `pfe_15 → ss_221` | `rss_10000` 读取日历，`as_0` 将 `ds__day` 改为 `metric_time__day`，`pfe_14 → ctr_5 → pfe_15` 选出所需日期 | 左侧 `FROM ss_221 AS subq_53`，提供结果中的日期 |
+
+关联条件是 `subq_53.metric_time__day = subq_48.metric_time__day`。随后 `ctr_6` 再限制结果日，`wcc_5` 检查地区和 VIP，`cm_13` 对剩余行中的空值填 0。**要区分缺列值和缺整行。** 若右侧没有匹配，地区、VIP 都为空，这行可能在 `WHERE` 时就被筛掉。仅凭时间脊与 `COALESCE`，不能断定每个地区每天都一定有一行。
+
+最终 [`cao_3`](./sql-dag.html#cao_3) 的五份输入已经各自完成指标计算。打开 [`ss_229`](./sql-dag.html#sql-ss_229) 可以直接核对它的 `from_source` 和四个 `join_descs`。
+
+| 输入位置 | Dataflow | SQL 节点 | 本层别名 | 带来的指标 |
+| --- | --- | --- | --- | --- |
+| FROM | `cm_10` | `ss_189` | `subq_27` | `signup_index` |
+| JOIN 1 | `cm_9` 的副本 | `ss_190` | `subq_28` | `orders_per_signup` |
+| JOIN 2 | `cm_15` | `ss_203` | `subq_38` | `gross_revenue`、`units_sold`、`order_lines` |
+| JOIN 3 | `cm_8` 的副本 | `ss_204` | `subq_39` | `user_signups` |
+| JOIN 4 | `cm_13` | `ss_228` | `subq_57` | `calendar_order_lines` |
+
+[`visit_combine_aggregated_outputs_node`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1124) 的要点如下。
+
+1. 取齐父结果并分配别名，校验每路 `linkable_specs` 集合相同。本例都有三个分组键，故选 `FULL OUTER JOIN`。没有分组键的情形才会用 `CROSS JOIN`。
+2. 第二路可以直接和第一路比键。第三路要与前两路合并后的键比较。例如 `COALESCE(subq_27.user__region, subq_28.user__region) = subq_38.user__region`，这样只有第二路出现的地区仍有机会匹配。
+3. 最后对各路的 `COALESCE` 键再分组。因为 `NULL = NULL` 无法匹配，可能出现同一组分散到多行的情况。此处用 `MAX` 取回每路已聚合的值，日历列还会应用 0 填充。前面的 `am_6` 则从原始明细求和，两次分组处理的输入粒度不同。
+
+[`obl_1 → ss_230`](./sql-dag.html#obl_1) 把日期升序、金额降序、地区升序写入 `order_bys`，并设置 `limit=20`。[`wrd_1 → ss_231`](./sql-dag.html#wrd_1) 按 `INPUT_ORDER` 调整十列的输出顺序。最后 [转换器重新创建出口](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L229)，保留 FROM 和投影，挂上四个定义，得到 `ss_232`。
+
+```text
+                    ss_230           cte_0       cte_1       cte_2       cte_3
+                      │                ┆           ┆           ┆           ┆
+角色               from_source         └┄┄┄┄┄┄┄┄┄┄ cte_sources ┄┄┄┄┄┄┄┄┄┄┘
+                      │                              ┆
+                      └───────────────┬┄┄┄┄┄┄┄┄┄┄┄┄┄┄┘
+                                   ss_232
+```
+
+所以 `ss_231` 和 `ss_232` 表示出口在两个时点的版本。`ss_232.from_source` 直接是 `ss_230`。把 `ss_231` 画在两者之间会多出一层。
+
+### 7.7　55 次实际返回的逐节点索引
+
+左边的算子链接进入互动页，能看本次输入、实例、表达式、输出和最终 SQL 片段。点击方法名的「查看执行行」，即可在离线源码中看到本次触发的 Python 行事件。对比 `cm_9`、`cm_10` 和 `cm_15`，同一个方法会分别走到第 651、697、677 行。源码列省略方法名前后的 `visit_` 与 `_node`。第一列的序号只给本次运行定位。三段式输出依次是“定义体 / CTE 包装 / 返回给下游的读查询”。缓存命中行的输入是被复制的那份查询。多输入行按取父结果的顺序列出。
+
+| 次序 | 算子 | 源码 | 输入 | 输出 | 本层做了什么 |
+| ---: | --- | --- | --- | --- | --- |
+| 01 | [`rss_10001`](./sql-dag.html#rss_10001) | [source](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L387) | 源 | ss_158 | 从 order_detail 复制源 SELECT，金额、件数和两个常量 1 就位 |
+| 02 | [`sma_10001`](./sql-dag.html#sma_10001) | [metric_time_dimension_transform](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1255) | ss_158 | ss_159 / cte_0 / ss_160 | 按 ordered_on 补 metric_time，共享订单输入 |
+| 03 | [`ctr_0`](./sql-dag.html#ctr_0) | [constrain_time_range](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1212) | ss_160 | ss_161 | 限制分子分支下单日 |
+| 04 | [`rss_10004`](./sql-dag.html#rss_10004) | [source](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L387) | 源 | ss_162 | 从 user 读取实体、地区、VIP 和注册输入 |
+| 05 | [`sma_10002`](./sql-dag.html#sma_10002) | [metric_time_dimension_transform](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1255) | ss_162 | ss_163 / cte_1 / ss_164 | 按 registered_on 补 metric_time，共享用户输入 |
+| 06 | [`pfe_0`](./sql-dag.html#pfe_0) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_164 | ss_165 | 只取关联键和地区、VIP |
+| 07 | [`jso_0`](./sql-dag.html#jso_0) | [join_on_entities](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L443) | ss_161、ss_165 | ss_166 | 按 user 左关联，为分子补维度 |
+| 08 | [`pfe_1`](./sql-dag.html#pfe_1) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_166 | ss_167 | 保留三键与 __order_lines，随后改成 ss_168 |
+| 09 | [`wcc_0`](./sql-dag.html#wcc_0) | [where_constraint](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L932) | ss_167 | ss_171 | 从 ss_168 过滤地区和 VIP，恢复输入列名 |
+| 10 | [`pfe_2`](./sql-dag.html#pfe_2) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_171 | ss_172 | 保留分子分组键与计数输入 |
+| 11 | [`am_0`](./sql-dag.html#am_0) | [aggregate_simple_metric_inputs](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L532) | ss_172 | ss_173 | SUM 每行的 1，得到订单明细数 |
+| 12 | [`cm_7`](./sql-dag.html#cm_7) | [compute_metrics](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L596) | ss_173 | ss_174 | 把聚合输入转为 order_lines 指标 |
+| 13 | [`sma_10002`](./sql-dag.html#return-13) | [缓存命中](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L232) | ss_164 | ss_175 | 复制 sma_10002_cte 的读取层，交给 ctr_1 |
+| 14 | [`ctr_1`](./sql-dag.html#ctr_1) | [constrain_time_range](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1212) | ss_175 | ss_176 | 限制注册日，与订单日过滤相互独立 |
+| 15 | [`pfe_3`](./sql-dag.html#pfe_3) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_176 | ss_177 | 保留三键与 __user_signups，随后改成 ss_178 |
+| 16 | [`wcc_1`](./sql-dag.html#wcc_1) | [where_constraint](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L932) | ss_177 | ss_181 | 从 ss_178 过滤地区和 VIP |
+| 17 | [`pfe_4`](./sql-dag.html#pfe_4) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_181 | ss_182 | 保留分母分组键与注册计数输入 |
+| 18 | [`am_1`](./sql-dag.html#am_1) | [aggregate_simple_metric_inputs](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L532) | ss_182 | ss_183 | SUM 注册输入，按三键分组 |
+| 19 | [`cm_8`](./sql-dag.html#cm_8) | [compute_metrics](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L596) | ss_183 | ss_184 / cte_2 / ss_185 | 输出 user_signups，共享给比值和报表 |
+| 20 | [`cao_2`](./sql-dag.html#cao_2) | [combine_aggregated_outputs](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1085) | ss_174、ss_185 | ss_186 | 按三键对齐分子分母，FULL OUTER JOIN 后再分组 |
+| 21 | [`cm_9`](./sql-dag.html#cm_9) | [compute_metrics](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L596) | ss_186 | ss_187 / cte_3 / ss_188 | 计算 orders_per_signup，定义和读取分离 |
+| 22 | [`cm_10`](./sql-dag.html#cm_10) | [compute_metrics](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L596) | ss_188 | ss_189 | 用比值乘 100 得到 signup_index |
+| 23 | [`cm_9`](./sql-dag.html#return-23) | [缓存命中](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L232) | ss_188 | ss_190 | 复制 cm_9_cte 的读取层，交给 cao_3 |
+| 24 | [`sma_10001`](./sql-dag.html#return-24) | [缓存命中](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L232) | ss_160 | ss_191 | 复制 sma_10001_cte 的读取层，交给 ctr_8 |
+| 25 | [`ctr_8`](./sql-dag.html#ctr_8) | [constrain_time_range](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1212) | ss_191 | ss_192 | 限制合并订单分支的下单日 |
+| 26 | [`sma_10002`](./sql-dag.html#return-26) | [缓存命中](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L232) | ss_175 | ss_193 | 复制 sma_10002_cte 的读取层，交给 pfe_19 |
+| 27 | [`pfe_19`](./sql-dag.html#pfe_19) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_193 | ss_194 | 取用户键和两个维度 |
+| 28 | [`jso_5`](./sql-dag.html#jso_5) | [join_on_entities](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L443) | ss_192、ss_194 | ss_195 | 左关联后共 50 列，右侧属性加 user 路径 |
+| 29 | [`pfe_20`](./sql-dag.html#pfe_20) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_195 | ss_196 | 只留三键与三项输入，随后改成 ss_197 |
+| 30 | [`wcc_7`](./sql-dag.html#wcc_7) | [where_constraint](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L932) | ss_196 | ss_200 | 从 ss_197 做业务过滤，恢复三项输入列名 |
+| 31 | [`pfe_21`](./sql-dag.html#pfe_21) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_200 | ss_201 | 六列原样保留到聚合前 |
+| 32 | [`am_6`](./sql-dag.html#am_6) | [aggregate_simple_metric_inputs](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L532) | ss_201 | ss_202 | 同一组键完成金额、行数、件数三个 SUM |
+| 33 | [`cm_15`](./sql-dag.html#cm_15) | [compute_metrics](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L596) | ss_202 | ss_203 | 生成金额、件数、明细数三个 MetricInstance |
+| 34 | [`cm_8`](./sql-dag.html#return-34) | [缓存命中](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L232) | ss_185 | ss_204 | 复制 cm_8_cte 的读取层，交给 cao_3 |
+| 35 | [`sma_10001`](./sql-dag.html#return-35) | [缓存命中](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L232) | ss_191 | ss_205 | 复制 sma_10001_cte 的读取层，交给 ctr_4 |
+| 36 | [`ctr_4`](./sql-dag.html#ctr_4) | [constrain_time_range](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1212) | ss_205 | ss_206 | 限制日历订单分支的下单日 |
+| 37 | [`sma_10002`](./sql-dag.html#return-37) | [缓存命中](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L232) | ss_193 | ss_207 | 复制 sma_10002_cte 的读取层，交给 pfe_11 |
+| 38 | [`pfe_11`](./sql-dag.html#pfe_11) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_207 | ss_208 | 取用户键、地区和 VIP |
+| 39 | [`jso_3`](./sql-dag.html#jso_3) | [join_on_entities](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L443) | ss_206、ss_208 | ss_209 | 为日历指标补两个用户维度 |
+| 40 | [`pfe_12`](./sql-dag.html#pfe_12) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_209 | ss_210 | 保留三键与日历计数输入，随后改成 ss_211 |
+| 41 | [`wcc_4`](./sql-dag.html#wcc_4) | [where_constraint](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L932) | ss_210 | ss_214 | 从 ss_211 做补日期前的地区、VIP 过滤 |
+| 42 | [`pfe_13`](./sql-dag.html#pfe_13) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_214 | ss_215 | 向聚合交付四列 |
+| 43 | [`am_4`](./sql-dag.html#am_4) | [aggregate_simple_metric_inputs](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L532) | ss_215 | ss_216 | 按三键汇总日历订单行数 |
+| 44 | [`rss_10000`](./sql-dag.html#rss_10000) | [source](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L387) | 源 | ss_217 | 从 mf_time_spine 读取日期 |
+| 45 | [`as_0`](./sql-dag.html#as_0) | [alias_specs](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1676) | ss_217 | ss_218 | 把 ds__day 映射为 metric_time__day |
+| 46 | [`pfe_14`](./sql-dag.html#pfe_14) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_218 | ss_219 | 只留日列 |
+| 47 | [`ctr_5`](./sql-dag.html#ctr_5) | [constrain_time_range](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1212) | ss_219 | ss_220 | 限制时间脊日期 |
+| 48 | [`pfe_15`](./sql-dag.html#pfe_15) | [selector](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L899) | ss_220 | ss_221 | 向补日期的 JOIN 交付一列 |
+| 49 | [`jts_0`](./sql-dag.html#jts_0) | [join_to_time_spine](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1481) | ss_216、ss_221 | ss_222 | 以 ss_221 为左侧，按日关联 ss_216 |
+| 50 | [`ctr_6`](./sql-dag.html#ctr_6) | [constrain_time_range](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1212) | ss_222 | ss_223 | 用时间脊的日列再限范围，随后改成 ss_224 |
+| 51 | [`wcc_5`](./sql-dag.html#wcc_5) | [where_constraint](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L932) | ss_223 | ss_227 | 从 ss_224 做关联后的地区、VIP 过滤 |
+| 52 | [`cm_13`](./sql-dag.html#cm_13) | [compute_metrics](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L596) | ss_227 | ss_228 | 输出 calendar_order_lines，用 COALESCE 填 0 |
+| 53 | [`cao_3`](./sql-dag.html#cao_3) | [combine_aggregated_outputs](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L1085) | ss_189、ss_190、ss_203、ss_204、ss_228 | ss_229 | 对齐五路输入，三个共同键和七个指标 |
+| 54 | [`obl_1`](./sql-dag.html#obl_1) | [order_by_limit](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L812) | ss_229 | ss_230 | 设置三个排序项和 LIMIT 20 |
+| 55 | [`wrd_1`](./sql-dag.html#wrd_1) | [write_to_result_data_table](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L851) | ss_230 | ss_231 | 按请求重排列，随后转换器将 WITH 挂在 ss_232 |
+
+### 7.8　从初始 SQL 图到最终文本
+
+[查看初始 SQL 图原图](./diagrams/08-sql-initial.png) · [交互查看 SQL 对象](./sql-dag.html#graph)
+
+![初始 SQL 计划按 15 层对齐，每个节点下方标明对应的 Dataflow 算子](./diagrams/08-sql-initial.png)
+
+**怎样从 48 算到 77？** 从 `ss_232` 沿 `parent_nodes` 按编号去重。每个首次返回贡献一个 SELECT，共 48 个。4 个 CTE 的读取已计在首次返回中，还要加上 4 个定义体 SELECT。7 次命中各有一个读取 SELECT 副本，合计 `48 + 4 + 7 = 59`。五次过滤前的改名和最终挂 WITH 都是替换旧对象，每次净变化为 0。另外有 3 个物理表引用、11 个 CTE 表引用、4 个 CTE 包装，得到 `59 + 3 + 11 + 4 = 77`。
+
+[优化循环](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L258) 每轮以新根替换旧根。投影列合计是所有可达 SELECT 的 `len(select_columns)` 之和。一个业务列穿过多层，就会被多次计入。最终报表始终输出十列。
+
+| 优化阶段 | SQL 节点 | SELECT | 投影列合计 | 观察重点 |
+| --- | ---: | ---: | ---: | --- |
+| 初始 SQL 计划 | 77 | 59 | 980 | `ss_232` 保留逐层生成的投影，订单、用户 CTE 分别暴露 48、39 列 |
+| SqlColumnPrunerOptimizer | 77 | 59 | 254 | 去掉下游未引用的列，SELECT 层数不变 |
+| SqlRewritingSubQueryReducer | 42 | 24 | 108 | 合并可安全折叠的查询层，保留需要的聚合和过滤边界 |
+| SqlTableAliasSimplifier | 42 | 24 | 108 | 简化表别名，最终根为 `ss_449` |
+
+[查看 O5 原图](./diagrams/09-sql-o5.png) · [查看最终根节点](./sql-dag.html#o5-ss_449)
+
+![O5 后的 SQL 计划按 8 层对齐，保留 24 个 SELECT](./diagrams/09-sql-o5.png)
+
+跟踪最后三步最容易看出合并效果。初始图上 `ss_229` 合并，`ss_230` 排序限行，`ss_232` 输出十列并挂四个 WITH。最终[`ss_449`](./sql-dag.html#o5-ss_449) 同时带有四个 `join_descs`、三个 `group_bys`、三个 `order_bys`、`limit=20` 和四个 `cte_sources`。Dataflow 的 48 个算子都各自履行了职责，渲染后的文本可以用更少的 SELECT 表达它们。
+
+[转换器的返回点](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L277) 创建 `SqlPlan(render_node=sql_node, ...)`。随后 [SQL 渲染器](../../vendor/metricflow/metricflow/sql/render/sql_plan_renderer.py#L362) 才生成[本次 SQL 文本](./case-10.sql)。核对第 131–141 行输出列，第 148 行指数公式，第 156 和 166 行两次读取 `cm_9_cte`，第 66 行比值，第 84、40 行分子分母，第 185–187 行三个 SUM，最后看第 336–337 行排序与限行。[测试夹具](../../vendor/metricflow/custom_tests/rendered_query_1/conftest.py) 使用 PostgreSQL 渲染器，内存 SQLite 供测试客户端初始化。`explain()` 不执行这条业务查询。
+
+### 7.9　调试时只跟四个断点
+
+| 断点 | 重点观察 | 预期 |
+| --- | --- | --- |
+| [`dataflow_to_sql.py:220`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L220) | `dataflow_plan_node.node_id.id_str`、`nodes_to_convert_to_cte` | 出口 `wrd_1` 和四个共享算子 |
+| [`dataflow_to_subquery.py:583`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L583) | 条件 `node.node_id.id_str == "am_6"`，检查 `from_data_set` 和 `create_columns_result` | 父查询 `ss_201`，六个投影，三个分组键 |
+| [`dataflow_to_subquery.py:232`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_subquery.py#L232) | 条件 `node.node_id.id_str == "cm_9"`，检查 `self._node_to_output_data_set[node].sql_node` | 原始读取 `ss_188`，单步返回得到 `ss_190` |
+| [`dataflow_to_sql.py:260`](../../vendor/metricflow/metricflow/plan_conversion/to_sql_plan/dataflow_to_sql.py#L260) | 第一次进入先看 `sql_node.parent_nodes`，再依次跨过三个 optimizer，最后看第 279 行 | 第一个根 `ss_232` 的父节点是 `ss_230` 和四个 CTE，最终根 `ss_449` |
+
+前面在 Builder 选源时也可能碰到 SQL Visitor。若只关心本章，先在第 220 行停住，再启用后续 Visitor 断点。
 
 ## 8. 在本机复现
 
-用浏览器直接打开本目录的 `index.html` 即可离线阅读。`lesson.js`、`branch-lessons.js`、`scan-lesson.js`、`lesson.css` 和 `case10-data.js` 需与它放在一起。源码链接按当前仓库相对路径生成，浏览器打开 Python 文件时可能会下载源码，可按标注的文件名和行号在 IDE 中跳转。
+用浏览器直接打开本目录的 [index.html](./index.html) 或 [sql-dag.html](./sql-dag.html) 即可离线阅读。主工作台使用 `dag-app.js`，SQL 转换页使用 `sql-dag.js`、`sql-dag.css` 和 `sql-visitor-data.js`。两页共用 `lesson.css` 和 `case10-data.js`。源码链接按当前仓库相对路径生成，浏览器打开 Python 文件时可能会下载源码，可按标注的文件名和行号在 IDE 中跳转。
 
 以下 PowerShell 命令从本目录出发，进入 MetricFlow 项目，使用它已有的 Hatch 环境。只想看轨迹时执行前两行和最后一行即可。
 
@@ -656,6 +1019,8 @@ $hatch = "$HOME\.local\bin\hatch.exe"
 & $hatch run dev-env:python -X utf8 '../../每天复习/sql生成/trace_case10.py'
 ```
 
-[采集脚本](./trace_case10.py) 通过 pytest 钩子临时启用 `sys.settrace`，在用例结束时恢复。它从实际运行中取得出栈记录、路径、Visitor 输入、数据流节点及父引用、SOURCE_SCAN 每轮的配对记录、临时节点、SQL 优化计数和带注释的 SQL。恢复追踪器后，还会用关闭数据流优化的请求做一次对照 explain。页面中的“追踪指标”按所选分支末端回溯上游。若需要核对调试断点，可展开“辅助调试”，查看每条路径是首次生成还是复用。
+[采集脚本](./trace_case10.py) 通过 pytest 钩子临时启用 `sys.settrace`，在用例结束时恢复。它从实际运行中取得出栈记录、路径、Visitor 输入、数据流节点及父引用、SOURCE_SCAN 每轮的配对记录、临时节点、SQL 优化计数和带注释的 SQL。恢复追踪器后，还会用关闭数据流优化的请求做一次对照 explain。
 
-如需更新快照，在最后一行末尾追加 `--export`，会覆盖本目录的 `case10-data.js`、`case-10.sql` 和 `case-10-no-scan.sql`。这是针对该用例的讲解，图的排版、讲解和 SQL 行号与本次节点编号对应。上游实现改变后，更新快照时应同步核对这些位置。`diagrams` 下的 PNG 是本次页面的高清导出，采集脚本不会刷新图片。单测本身使用去掉描述注释的 SQL 进行断言，因此断点看 `result.sql_statement.sql` 才会与本目录的行号一致。
+[SQL 追踪模块](./trace_sql_visitor.py) 在 `convert_using_specifics` 开始后记录 CTE Visitor 的首次返回与 `get_output_data_set` 的缓存读取，进入第一个 SQL 优化器前停止记录这些事件。导出时保留初始根、优化后根、临时返回节点、实例、表达式、访问方法源码与实际触发的行号。交互页将这些记录与 `case10-data.js` 的 Dataflow 父边对应。
+
+如需更新快照，在最后一行末尾追加 `--export`，会覆盖本目录的 `case10-data.js`、`sql-visitor-data.js`、`case-10.sql` 和 `case-10-no-scan.sql`。这是针对该用例的讲解，图的排版、讲解和 SQL 行号与本次节点编号对应。上游实现改变后，更新快照时应同步核对这些位置。`diagrams` 下的 PNG 是本次页面的高清导出，采集脚本不会刷新图片。单测本身使用去掉描述注释的 SQL 进行断言，因此断点看 `result.sql_statement.sql` 才会与本目录的行号一致。

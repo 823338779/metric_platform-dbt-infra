@@ -1101,3 +1101,11 @@ marker .user { fill: var(--edge-user); }
   .expander-nav button { min-width: 170px; }
   .principle-grid, .exp-cols, .gl-cards, .d-cluster-items { grid-template-columns: 1fr; }
 }
+
+/* 增加 SQL 转换入口后，窄屏上的导航与操作区允许换行。 */
+@media (max-width: 1180px) {
+  .topbar { height: auto; }
+  .topbar-inner { flex-wrap: wrap; padding-block: 8px; gap: 8px; }
+  .topbar .brand-group, .topbar .page-tabs, .topbar-actions { flex-wrap: wrap; gap: 5px; }
+  .topbar-actions { flex-shrink: 1; }
+}

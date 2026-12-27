@@ -992,6 +992,7 @@
         </div>
         <h2 class="ins-title">${exp.biz}</h2>
         <div class="ins-type">${node.type}</div>
+        ${state.dag === "after" ? `<div class="ins-actions"><a class="btn-primary" href="./sql-dag.html#${id}">查看 ${id} 如何转换为 SQL →</a></div>` : ""}
       </div>
       <div class="ins-card"><span class="ins-card-label">节点含义（对数据做了什么）</span><p>${exp.what}</p></div>
       <div class="ins-card thought"><span class="ins-card-label">💡 业务与数仓思路</span><p>${exp.bizWhy}</p></div>
@@ -1267,7 +1268,13 @@
     });
   }).observe($("canvas-scroll"));
 
-  renderStudio(false);
+  // SQL 转换页可以回到对应的优化后算子，例如 #after-am_6。
+  const returnNode = Object.keys(after).find(id => location.hash === "#after-" + id);
+  if (returnNode) {
+    state.dag = "after";
+    state.selected.after = returnNode;
+  }
+  renderStudio(Boolean(returnNode));
   renderT1Expander();
   renderGlossary();
 })();

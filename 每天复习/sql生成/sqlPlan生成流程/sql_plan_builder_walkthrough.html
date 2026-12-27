@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MetricFlow SqlPlan 构建双拓扑可视化（test_10 本地独立版）</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --content: #f1f5f9;
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --warning: #d97706;
+      --success: #059669;
+      --code-fg: #1e293b;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    html.dark {
+      --bg: #0b1120;
+      --card: #111827;
+      --content: #1e293b;
+      --border: #334155;
+      --card-border: #1f2937;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --warning: #f59e0b;
+      --success: #10b981;
+      --code-fg: #e2e8f0;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    code, pre, .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+    .container {
+      max-width: 1640px;
+      margin: 0 auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+    }
+    .header-card {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--content);
+      color: var(--fg);
+    }
+    .badge-primary { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+    .badge-success { background: var(--success); color: var(--primary-fg); border-color: var(--success); }
+    .badge-warning { background: var(--warning); color: var(--primary-fg); border-color: var(--warning); }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    h2, h3 { margin: 0; font-size: 14px; font-weight: 700; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--content);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, border-color 0.15s;
+    }
+    .btn:hover:not(:disabled) { opacity: 0.88; border-color: var(--primary); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+    }
+    .btn-sm { padding: 4px 9px; font-weight: 500; }
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--card-border);
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+    .jump-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      white-space: nowrap;
+      padding-bottom: 2px;
+    }
+    .dual-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 1120px) {
+      .dual-grid { grid-template-columns: 1fr; }
+    }
+    .panel {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .panel-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--card-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .panel-viewport {
+      height: 560px;
+      overflow: auto;
+      background: var(--bg);
+      position: relative;
+      scrollbar-width: thin;
+    }
+    .inspector-card {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .inspector-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 960px) {
+      .inspector-grid { grid-template-columns: 1fr; }
+    }
+    .sub-box {
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--content);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .sub-box-primary {
+      border-color: var(--primary);
+      background: var(--bg);
+    }
+    .parent-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .points-list {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13px;
+    }
+    pre.sql-box {
+      margin: 0;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--code-fg);
+      font-size: 12px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-x: auto;
+    }
+    .svg-node { cursor: pointer; }
+    .svg-node:hover rect { filter: brightness(1.06); }
+    @keyframes pulseStroke {
+      0%, 100% { stroke-opacity: 1; }
+      50% { stroke-opacity: 0.4; }
+    }
+    .pulse-edge { animation: pulseStroke 1.4s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Top Control Bar -->
+    <header class="card header-card">
+      <div class="header-top">
+        <div class="title-wrap">
+          <div class="badge-row">
+            <span class="badge badge-primary">本地离线独立版</span>
+            <span class="mono muted">test_10_explain_comprehensive_metric_query</span>
+          </div>
+          <h1>
+            左：<code style="color: var(--primary)">DataflowPlan</code> 完整 DAG 拓扑 ⇄ 右：<code style="color: var(--success)">SqlPlan</code> 随进度逐步生长的子树森林
+          </h1>
+        </div>
+
+        <div class="controls">
+          <button id="btn-prev" class="btn">← 上一步</button>
+          <button id="btn-play" class="btn btn-primary">▶ 自动播放</button>
+          <button id="btn-next" class="btn">下一步 →</button>
+          <button id="btn-reset" class="btn">重置</button>
+          <select id="speed-select" class="btn" title="播放速度">
+            <option value="2200">慢速 (2.2s)</option>
+            <option value="1400" selected>中速 (1.4s)</option>
+            <option value="700">快速 (0.7s)</option>
+          </select>
+          <button id="btn-theme" class="btn" title="切换浅色/深色主题">🌙 深色</button>
+        </div>
+      </div>
+
+      <div class="slider-row">
+        <span id="step-counter" class="mono" style="font-size: 12px; font-weight: 700; color: var(--primary); min-width: 82px;">Step 1 / 50</span>
+        <input id="step-slider" type="range" min="1" max="50" value="1" />
+        <span id="step-phase-badge" class="badge">阶段 1 · DFS 构树</span>
+      </div>
+
+      <div class="jump-bar">
+        <span class="muted">关键里程碑：</span>
+        <button data-jump="1" class="btn btn-sm jump-btn">#1 首棵子树诞生</button>
+        <button data-jump="2" class="btn btn-sm jump-btn">#2 抽取 sma_10001_cte</button>
+        <button data-jump="7" class="btn btn-sm jump-btn">#7 双子树 JOIN 融合 (jso_0)</button>
+        <button data-jump="19" class="btn btn-sm jump-btn">#19 跨表 FULL JOIN (cao_2)</button>
+        <button data-jump="42" class="btn btn-sm jump-btn">#42 时间脊左连融合 (jts_0)</button>
+        <button data-jump="46" class="btn btn-sm jump-btn">#46 五路大合并 (cao_3)</button>
+        <button data-jump="49" class="btn btn-sm jump-btn">#49 挂载顶层 WITH</button>
+        <button data-jump="50" class="btn btn-sm jump-btn">#50 O5 优化折叠</button>
+        <span class="muted" style="margin-left: auto;">快捷键：← / → 步进，Space 播放/暂停</span>
+      </div>
+    </header>
+
+    <!-- Dual Topology Panels -->
+    <div class="dual-grid">
+      <!-- LEFT: DataflowPlan DAG -->
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <h2>① DataflowPlan DAG 拓扑结构（完整输入图）</h2>
+            <div class="muted">源表（上）→ 汇合输出（下）；橙色 = 当前 <code>parentNode</code>，蓝色 = 当前节点，绿色虚线 = CTE 复用。</div>
+          </div>
+          <div class="controls">
+            <button id="df-zoom-out" class="btn btn-sm">−</button>
+            <span id="df-zoom-label" class="mono" style="font-size: 12px; min-width: 38px; text-align: center;">82%</span>
+            <button id="df-zoom-in" class="btn btn-sm">+</button>
+            <button id="df-center" class="btn btn-sm">聚焦当前</button>
+          </div>
+        </div>
+        <div id="df-viewport" class="panel-viewport">
+          <svg id="df-svg" style="display: block;"></svg>
+        </div>
+      </section>
+
+      <!-- RIGHT: SqlPlan Growing Subtree Forest -->
+      <section class="card panel">
+        <div class="panel-head">
+          <div>
+            <div class="badge-row">
+              <h2>② SqlPlan 拓扑结构（随进度逐步生长的子树）</h2>
+              <span id="sql-tree-stats" class="badge mono">1 棵子树</span>
+            </div>
+            <div class="muted">每走一步，新 <code>SqlSelect</code> 向上包裹父子树，或在 <code>JOIN</code> 处把多棵子树融合成一棵更大的树。</div>
+          </div>
+          <div class="controls">
+            <button id="sql-zoom-out" class="btn btn-sm">−</button>
+            <span id="sql-zoom-label" class="mono" style="font-size: 12px; min-width: 38px; text-align: center;">88%</span>
+            <button id="sql-zoom-in" class="btn btn-sm">+</button>
+            <button id="sql-center" class="btn btn-sm">聚焦新节点</button>
+          </div>
+        </div>
+        <div id="sql-viewport" class="panel-viewport">
+          <svg id="sql-svg" style="display: block;"></svg>
+        </div>
+      </section>
+    </div>
+
+    <!-- Bottom Current Step Inspector -->
+    <section class="card inspector-card">
+      <div class="inspector-head">
+        <div class="badge-row">
+          <span id="cur-node-id" class="badge badge-primary mono">rss_10001</span>
+          <span id="cur-node-type" class="badge mono">ReadSqlSourceNode</span>
+          <span id="cur-mode-badge" class="badge">SUBQUERY</span>
+          <h3 id="cur-title">#1 读取语义模型源表 order_detail</h3>
+        </div>
+        <span id="cur-visitor-method" class="mono muted">visit_source_node</span>
+      </div>
+
+      <div class="inspector-grid">
+        <div style="display: flex; flex-direction: column; gap: 12px; min-width: 0;">
+          <div class="sub-box">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="font-size: 12px; font-weight: 700; color: var(--warning);">输入：parentNode 提供的 SqlDataSet（点击可跳转）</span>
+              <span id="parent-count-badge" class="mono muted">0 个父节点</span>
+            </div>
+            <div id="parent-cards" class="parent-list"></div>
+          </div>
+
+          <div class="sub-box sub-box-primary">
+            <span style="font-size: 12px; font-weight: 700; color: var(--primary);">如何由 parentNode 扩大 SqlPlan 子树：</span>
+            <ul id="transform-points" class="points-list"></ul>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px; min-width: 0;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-size: 12px; font-weight: 700; color: var(--success);">当前节点产出的 SQL 结构骨架</span>
+            <span id="col-change-badge" class="badge mono">37 列</span>
+          </div>
+          <pre id="sql-preview" class="sql-box"></pre>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const STEPS = [
+      { order: 1, node_id: "rss_10001", short: "Read order_detail", node_type: "ReadSqlSourceNode", mode: "SUBQUERY", parents: [], table: "order_detail", sqlLabel: "SELECT (37列)\nFROM order_detail", cols_in: 0, cols_out: 37, col: 0, row: 0, method: "visit_source_node", title: "读取语义模型源表 order_detail", points: ["叶子节点无 parentNode，在 SqlPlan 森林中种下第 1 棵子树：SqlSelect(rss_10001) → SqlTable(order_detail)。", "展开 order_detail 全量 37 列（4 个指标输入 + 22 个 ordered_on 时间变体 + 4 维度 + 7 实体）。"], sql: `SELECT 1 AS __order_lines, line_amount AS __gross_revenue, quantity AS __units_sold,\n       1 AS __calendar_order_lines, DATE_TRUNC('day', ordered_at) AS ordered_on__day, ... /* 37列 */\nFROM rendered_query_1.order_detail order_detail_src_10000` },
+      { order: 2, node_id: "sma_10001", short: "MetricTime ordered_on", node_type: "MetricTimeDimensionTransformNode", mode: "CTE_CREATE", cte: "sma_10001_cte", parents: ["rss_10001"], sqlLabel: "MetricTime\n+11 metric_time", cols_in: 37, cols_out: 48, col: 0, row: 1, method: "visit_metric_time_dimension_transform_node", title: "为 order_detail 补出 metric_time 并抽取为 sma_10001_cte", points: ["包裹父子树 rss_10001（FROM subq_6），过滤匹配 ordered_on 的 4 个指标，并追加 11 个 metric_time__* 列（37→48 列）。", "因 sma_10001 是共享节点，整棵子树被抽离放入上方『WITH CTE 池』成为 sma_10001_cte；下游以后只挂轻量 Read CTE 叶子！"], sql: `/* 抽入 CTE 池: sma_10001_cte */\nSELECT subq_6.ordered_on__day AS metric_time__day, subq_6.* /* 48列 */\nFROM ( /* rss_10001 */ ) subq_6` },
+      { order: 3, node_id: "ctr_0", short: "TimeRange 1/1~1/7", node_type: "ConstrainTimeRangeNode", mode: "SUBQUERY", parents: ["sma_10001"], sqlLabel: "WHERE time\n[1/1..1/7]", cols_in: 48, cols_out: 48, col: 0, row: 2, method: "visit_constrain_time_range_node", title: "订单分支：限制时间范围 [2024-01-01, 2024-01-07]", points: ["父节点 sma_10001 已是 CTE，故不搬运其子树，而是直接生成 Read CTE(sma_10001_cte) 叶子作为 FROM subq_7。", "在外层套上 ConstrainTimeRange 的 WHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'。"], sql: `SELECT subq_7.* /* 48列 */\nFROM ( SELECT ... FROM sma_10001_cte ) subq_7\nWHERE subq_7.metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'` },
+      { order: 4, node_id: "rss_10004", short: "Read user", node_type: "ReadSqlSourceNode", mode: "SUBQUERY", parents: [], table: "user", sqlLabel: "SELECT (28列)\nFROM user", cols_in: 0, cols_out: 28, col: 2, row: 0, method: "visit_source_node", title: "读取语义模型源表 user", points: ["叶子节点，在 SqlPlan 森林中种下第 2 棵独立子树：SqlSelect(rss_10004) → SqlTable(user)（28 列）。"], sql: `SELECT 1 AS __user_signups, user_id AS user, region, is_vip AS vip_flag,\n       DATE_TRUNC('day', created_at) AS registered_on__day, ... /* 28列 */\nFROM rendered_query_1.user user_src_10000` },
+      { order: 5, node_id: "sma_10002", short: "MetricTime registered_on", node_type: "MetricTimeDimensionTransformNode", mode: "CTE_CREATE", cte: "sma_10002_cte", parents: ["rss_10004"], sqlLabel: "MetricTime\n+11 metric_time", cols_in: 28, cols_out: 39, col: 2, row: 1, method: "visit_metric_time_dimension_transform_node", title: "为 user 补出 metric_time 并抽取为 sma_10002_cte", points: ["包裹 rss_10004，追加 11 个 metric_time__* 列（28→39 列）。", "抽离进入『WITH CTE 池』成为 sma_10002_cte，后续所有引用 user 的分支直接复用！"], sql: `/* 抽入 CTE 池: sma_10002_cte */\nSELECT subq_9.registered_on__day AS metric_time__day, subq_9.* /* 39列 */\nFROM ( /* rss_10004 */ ) subq_9` },
+      { order: 6, node_id: "pfe_0", short: "Select user 3列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["sma_10002"], sqlLabel: "SELECT 3列\nregion,vip,user", cols_in: 39, cols_out: 3, col: 1, row: 2, method: "visit_selector_node", title: "从 sma_10002_cte 裁剪出关联所需 3 列", points: ["引用 Read CTE(sma_10002_cte) 为子查询，仅保留 ['region', 'vip_flag', 'user']（39→3 列），形成一棵待 JOIN 的右表子树。"], sql: `SELECT subq_10.user, subq_10.region, subq_10.vip_flag\nFROM ( SELECT ... FROM sma_10002_cte ) subq_10` },
+      { order: 7, node_id: "jso_0", short: "LEFT JOIN user", node_type: "JoinOnEntitiesNode", mode: "SUBQUERY", parents: ["ctr_0", "pfe_0"], sqlLabel: "LEFT JOIN\nON user=user", cols_in: 51, cols_out: 50, col: 0, row: 3, method: "visit_join_on_entities_node", title: "双子树融合！订单 ctr_0 LEFT JOIN 用户 pfe_0", points: ["关键融合点：把左侧子树 ctr_0 放进 FROM，右侧子树 pfe_0 放进 LEFT OUTER JOIN，两棵独立子树合并成 1 棵更大的树！", "按 user 实体连接，右侧维度补实体前缀（user__region, user__vip_flag），共 50 列。"], sql: `SELECT subq_8.*, subq_11.region AS user__region, subq_11.vip_flag AS user__vip_flag\nFROM ( /* ctr_0 */ ) subq_8\nLEFT OUTER JOIN ( /* pfe_0 */ ) subq_11 ON subq_8.user = subq_11.user` },
+      { order: 8, node_id: "pfe_1", short: "Select 4列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["jso_0"], sqlLabel: "SELECT 4列\n__order_lines", cols_in: 50, cols_out: 4, col: 0, row: 4, method: "visit_selector_node", title: "挑选 order_lines 聚合所需 4 列", points: ["包在 jso_0 外层，把 50 列裁剪为 4 列（__order_lines + 3 个维度），子树高度 +1。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __order_lines\nFROM ( /* jso_0 */ ) subq_12` },
+      { order: 9, node_id: "wcc_0", short: "WHERE east/west&VIP", node_type: "WhereFilterNode", mode: "SUBQUERY", parents: ["pfe_1"], sqlLabel: "WHERE\nregion & vip", cols_in: 4, cols_out: 4, col: 0, row: 5, method: "visit_where_constraint_node", title: "应用地区与 VIP 过滤", points: ["包在 pfe_1 外层，附加 WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)，子树高度 +1。"], sql: `SELECT * FROM ( /* pfe_1 */ ) subq_13\nWHERE (user__region IN ('east', 'west')) AND (user__vip_flag)` },
+      { order: 10, node_id: "pfe_2", short: "Select 4列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["wcc_0"], sqlLabel: "SELECT 4列\n聚合前规整", cols_in: 4, cols_out: 4, col: 0, row: 6, method: "visit_selector_node", title: "聚合前确认 4 列", points: ["包在 wcc_0 外层，剔除非分组过滤列（本例 4 列全保留）。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __order_lines\nFROM ( /* wcc_0 */ ) subq_14` },
+      { order: 11, node_id: "am_0", short: "SUM(__order_lines)", node_type: "AggregateSimpleMetricInputsNode", mode: "SUBQUERY", parents: ["pfe_2"], sqlLabel: "SUM + GROUP BY\n(3 dims)", cols_in: 4, cols_out: 4, col: 0, row: 7, method: "visit_aggregate_simple_metric_inputs_node", title: "按 3 个维度 GROUP BY 并对 __order_lines 求和", points: ["包在 pfe_2 外层，生成 SUM(__order_lines) 与 GROUP BY metric_time__day, user__region, user__vip_flag。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, SUM(__order_lines) AS __order_lines\nFROM ( /* pfe_2 */ ) subq_15 GROUP BY 1, 2, 3` },
+      { order: 12, node_id: "cm_7", short: "Metric order_lines", node_type: "ComputeMetricsNode", mode: "SUBQUERY", parents: ["am_0"], sqlLabel: "Metric\norder_lines", cols_in: 4, cols_out: 4, col: 0, row: 8, method: "visit_compute_metrics_node", title: "产出比率分子指标 order_lines", points: ["包在 am_0 外层，把 __order_lines 转正为 MetricInstance (order_lines)。分子子树定型！"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __order_lines AS order_lines\nFROM ( /* am_0 */ ) subq_16` },
+      { order: 13, node_id: "ctr_1", short: "TimeRange 1/1~1/7", node_type: "ConstrainTimeRangeNode", mode: "SUBQUERY", parents: ["sma_10002"], sqlLabel: "WHERE time\n[1/1..1/7]", cols_in: 39, cols_out: 39, col: 2, row: 3, method: "visit_constrain_time_range_node", title: "注册分支：复用 sma_10002_cte 并限时间范围", points: ["开启比率分母子树：直接挂 Read CTE(sma_10002_cte) 为子查询，加时间范围 WHERE。"], sql: `SELECT subq_18.* FROM ( SELECT ... FROM sma_10002_cte ) subq_18\nWHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'` },
+      { order: 14, node_id: "pfe_3", short: "Select 4列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["ctr_1"], sqlLabel: "SELECT 4列\n__user_signups", cols_in: 39, cols_out: 4, col: 2, row: 4, method: "visit_selector_node", title: "注册分支：裁剪出 __user_signups 与 3 维", points: ["包在 ctr_1 外层，39 列裁剪为 4 列（user 表自带 region/vip_flag，无需 JOIN）。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __user_signups\nFROM ( /* ctr_1 */ ) subq_19` },
+      { order: 15, node_id: "wcc_1", short: "WHERE east/west&VIP", node_type: "WhereFilterNode", mode: "SUBQUERY", parents: ["pfe_3"], sqlLabel: "WHERE\nregion & vip", cols_in: 4, cols_out: 4, col: 2, row: 5, method: "visit_where_constraint_node", title: "注册分支：应用地区与 VIP 过滤", points: ["包在 pfe_3 外层，附加同样的地区与 VIP 条件。"], sql: `SELECT * FROM ( /* pfe_3 */ ) subq_20\nWHERE (user__region IN ('east', 'west')) AND (user__vip_flag)` },
+      { order: 16, node_id: "pfe_4", short: "Select 4列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["wcc_1"], sqlLabel: "SELECT 4列\n聚合前规整", cols_in: 4, cols_out: 4, col: 2, row: 6, method: "visit_selector_node", title: "注册分支：聚合前确认 4 列", points: ["包在 wcc_1 外层，透传 4 列给聚合节点。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __user_signups FROM ( /* wcc_1 */ ) subq_21` },
+      { order: 17, node_id: "am_1", short: "SUM(__user_signups)", node_type: "AggregateSimpleMetricInputsNode", mode: "SUBQUERY", parents: ["pfe_4"], sqlLabel: "SUM + GROUP BY\n(3 dims)", cols_in: 4, cols_out: 4, col: 2, row: 7, method: "visit_aggregate_simple_metric_inputs_node", title: "注册分支：GROUP BY 并对 __user_signups 求和", points: ["包在 pfe_4 外层，生成 SUM(__user_signups) + GROUP BY 3 维。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, SUM(__user_signups) AS __user_signups\nFROM ( /* pfe_4 */ ) subq_22 GROUP BY 1, 2, 3` },
+      { order: 18, node_id: "cm_8", short: "Metric user_signups", node_type: "ComputeMetricsNode", mode: "CTE_CREATE", cte: "cm_8_cte", parents: ["am_1"], sqlLabel: "Metric\nuser_signups", cols_in: 4, cols_out: 4, col: 2, row: 8, method: "visit_compute_metrics_node", title: "产出 user_signups 并抽取为 cm_8_cte", points: ["包在 am_1 外层将指标转正。", "因 user_signups 既当比率分母又直接输出，整棵分母子树被抽离进『WITH CTE 池』成为 cm_8_cte！"], sql: `/* 抽入 CTE 池: cm_8_cte */\nSELECT metric_time__day, user__region, user__vip_flag, __user_signups AS user_signups\nFROM ( /* am_1 */ ) subq_23` },
+      { order: 19, node_id: "cao_2", short: "FULL JOIN 分子分母", node_type: "CombineAggregatedOutputsNode", mode: "SUBQUERY", parents: ["cm_7", "cm_8"], sqlLabel: "FULL OUTER JOIN\nCOALESCE + MAX", cols_in: 8, cols_out: 5, col: 1, row: 9, method: "visit_combine_aggregated_outputs_node", title: "跨表汇合！cm_7 FULL OUTER JOIN cm_8_cte", points: ["左子树 cm_7 (order_lines) 与右叶子 Read CTE(cm_8_cte) 通过 FULL OUTER JOIN 融合成一棵树！", "按 3 个公共维度等值对齐，COALESCE 合并维度键，MAX 合并两个指标（共 5 列）。"], sql: `SELECT COALESCE(...) AS metric_time__day, ..., MAX(order_lines), MAX(user_signups)\nFROM ( /* cm_7 */ ) subq_17\nFULL OUTER JOIN ( SELECT ... FROM cm_8_cte ) subq_24 ON (...)\nGROUP BY 1, 2, 3` },
+      { order: 20, node_id: "cm_9", short: "Ratio orders_per_signup", node_type: "ComputeMetricsNode", mode: "CTE_CREATE", cte: "cm_9_cte", parents: ["cao_2"], sqlLabel: "Ratio /\nNULLIF(signups,0)", cols_in: 5, cols_out: 4, col: 1, row: 10, method: "visit_compute_metrics_node", title: "计算比率 orders_per_signup 并抽取为 cm_9_cte", points: ["包在 cao_2 外层计算 order_lines / NULLIF(user_signups, 0)。", "因 orders_per_signup 既被 signup_index 依赖又直接输出，整棵树抽入『WITH CTE 池』成为 cm_9_cte！"], sql: `/* 抽入 CTE 池: cm_9_cte */\nSELECT metric_time__day, user__region, user__vip_flag,\n       CAST(order_lines AS DOUBLE PRECISION) / CAST(NULLIF(user_signups, 0) AS DOUBLE PRECISION) AS orders_per_signup\nFROM ( /* cao_2 */ ) subq_25` },
+      { order: 21, node_id: "cm_10", short: "Derived signup_index", node_type: "ComputeMetricsNode", mode: "SUBQUERY", parents: ["cm_9"], sqlLabel: "Derived\nratio * 100", cols_in: 4, cols_out: 4, col: 1, row: 11, method: "visit_compute_metrics_node", title: "计算派生指标 signup_index = orders_per_signup * 100", points: ["直接引用 Read CTE(cm_9_cte) 叶子，套上 orders_per_signup * 100，形成顶层第 1 路成熟子树！"], sql: `SELECT metric_time__day, user__region, user__vip_flag, orders_per_signup * 100 AS signup_index\nFROM ( SELECT ... FROM cm_9_cte ) subq_26` },
+      { order: 22, node_id: "ctr_8", short: "TimeRange 1/1~1/7", node_type: "ConstrainTimeRangeNode", mode: "SUBQUERY", parents: ["sma_10001"], sqlLabel: "WHERE time\n[1/1..1/7]", cols_in: 48, cols_out: 48, col: 3, row: 2, method: "visit_constrain_time_range_node", title: "多指标分支：复用 sma_10001_cte 限时间范围", points: ["开辟新子树（承载 gross_revenue / units_sold / order_lines），直接挂 Read CTE(sma_10001_cte) 叶子并加时间 WHERE。"], sql: `SELECT subq_29.* FROM ( SELECT ... FROM sma_10001_cte ) subq_29\nWHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'` },
+      { order: 23, node_id: "pfe_19", short: "Select user 3列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["sma_10002"], sqlLabel: "SELECT 3列\nregion,vip,user", cols_in: 39, cols_out: 3, col: 4, row: 2, method: "visit_selector_node", title: "多指标分支：复用 sma_10002_cte 挑用户 3 列", points: ["挂 Read CTE(sma_10002_cte) 叶子，裁剪 3 列供右表 JOIN。"], sql: `SELECT user, region, vip_flag FROM ( SELECT ... FROM sma_10002_cte ) subq_31` },
+      { order: 24, node_id: "jso_5", short: "LEFT JOIN user", node_type: "JoinOnEntitiesNode", mode: "SUBQUERY", parents: ["ctr_8", "pfe_19"], sqlLabel: "LEFT JOIN\nON user=user", cols_in: 51, cols_out: 50, col: 3, row: 3, method: "visit_join_on_entities_node", title: "多指标分支：ctr_8 LEFT JOIN pfe_19 融合", points: ["合并 ctr_8 与 pfe_19 两棵子树为 1 棵树（LEFT OUTER JOIN ON user = user）。"], sql: `SELECT subq_30.*, subq_32.region AS user__region, subq_32.vip_flag AS user__vip_flag\nFROM ( /* ctr_8 */ ) subq_30 LEFT OUTER JOIN ( /* pfe_19 */ ) subq_32 ON subq_30.user = subq_32.user` },
+      { order: 25, node_id: "pfe_20", short: "Select 3指标+3维", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["jso_5"], sqlLabel: "SELECT 6列\nrev/units/lines", cols_in: 50, cols_out: 6, col: 3, row: 4, method: "visit_selector_node", title: "一次保留 3 个指标输入 + 3 个维度（6 列）", points: ["包在 jso_5 外层，50 列裁剪为 6 列（同时带走 __gross_revenue, __units_sold, __order_lines）。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __gross_revenue, __order_lines, __units_sold\nFROM ( /* jso_5 */ ) subq_33` },
+      { order: 26, node_id: "wcc_7", short: "WHERE east/west&VIP", node_type: "WhereFilterNode", mode: "SUBQUERY", parents: ["pfe_20"], sqlLabel: "WHERE\nregion & vip", cols_in: 6, cols_out: 6, col: 3, row: 5, method: "visit_where_constraint_node", title: "多指标分支：应用地区与 VIP 过滤", points: ["包在 pfe_20 外层，套业务 WHERE 条件。"], sql: `SELECT * FROM ( /* pfe_20 */ ) subq_34 WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)` },
+      { order: 27, node_id: "pfe_21", short: "Select 6列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["wcc_7"], sqlLabel: "SELECT 6列\n聚合前规整", cols_in: 6, cols_out: 6, col: 3, row: 6, method: "visit_selector_node", title: "多指标分支：聚合前确认 6 列", points: ["包在 wcc_7 外层，透传 6 列给聚合节点。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __gross_revenue, __order_lines, __units_sold FROM ( /* wcc_7 */ ) subq_35` },
+      { order: 28, node_id: "am_6", short: "SUM 3指标", node_type: "AggregateSimpleMetricInputsNode", mode: "SUBQUERY", parents: ["pfe_21"], sqlLabel: "3x SUM +\nGROUP BY", cols_in: 6, cols_out: 6, col: 3, row: 7, method: "visit_aggregate_simple_metric_inputs_node", title: "单次 GROUP BY 同时聚合 3 个指标", points: ["包在 pfe_21 外层，同时生成 3 个 SUM(...) 聚合。"], sql: `SELECT metric_time__day, user__region, user__vip_flag,\n       SUM(__gross_revenue), SUM(__units_sold), SUM(__order_lines)\nFROM ( /* pfe_21 */ ) subq_36 GROUP BY 1, 2, 3` },
+      { order: 29, node_id: "cm_15", short: "3 Metrics", node_type: "ComputeMetricsNode", mode: "SUBQUERY", parents: ["am_6"], sqlLabel: "Metrics\nrev/units/lines", cols_in: 6, cols_out: 6, col: 3, row: 8, method: "visit_compute_metrics_node", title: "产出 gross_revenue / units_sold / order_lines", points: ["包在 am_6 外层，转正 3 个指标，形成顶层第 3 路成熟子树！"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __gross_revenue AS gross_revenue, __units_sold AS units_sold, __order_lines AS order_lines\nFROM ( /* am_6 */ ) subq_37` },
+      { order: 30, node_id: "ctr_4", short: "TimeRange 1/1~1/7", node_type: "ConstrainTimeRangeNode", mode: "SUBQUERY", parents: ["sma_10001"], sqlLabel: "WHERE time\n[1/1..1/7]", cols_in: 48, cols_out: 48, col: 5, row: 2, method: "visit_constrain_time_range_node", title: "时间脊分支：复用 sma_10001_cte 限时间", points: ["开辟 calendar_order_lines 子树，挂 Read CTE(sma_10001_cte) 叶子并加时间 WHERE。"], sql: `SELECT subq_40.* FROM ( SELECT ... FROM sma_10001_cte ) subq_40\nWHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'` },
+      { order: 31, node_id: "pfe_11", short: "Select user 3列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["sma_10002"], sqlLabel: "SELECT 3列\nregion,vip,user", cols_in: 39, cols_out: 3, col: 6, row: 2, method: "visit_selector_node", title: "时间脊分支：复用 sma_10002_cte 挑用户 3 列", points: ["挂 Read CTE(sma_10002_cte) 叶子，裁剪 3 列。"], sql: `SELECT user, region, vip_flag FROM ( SELECT ... FROM sma_10002_cte ) subq_42` },
+      { order: 32, node_id: "jso_3", short: "LEFT JOIN user", node_type: "JoinOnEntitiesNode", mode: "SUBQUERY", parents: ["ctr_4", "pfe_11"], sqlLabel: "LEFT JOIN\nON user=user", cols_in: 51, cols_out: 50, col: 5, row: 3, method: "visit_join_on_entities_node", title: "时间脊分支：ctr_4 LEFT JOIN pfe_11 融合", points: ["融合 ctr_4 与 pfe_11 为 1 棵子树。"], sql: `SELECT subq_41.*, subq_43.region AS user__region, subq_43.vip_flag AS user__vip_flag\nFROM ( /* ctr_4 */ ) subq_41 LEFT OUTER JOIN ( /* pfe_11 */ ) subq_43 ON subq_41.user = subq_43.user` },
+      { order: 33, node_id: "pfe_12", short: "Select 4列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["jso_3"], sqlLabel: "SELECT 4列\n__cal_orders", cols_in: 50, cols_out: 4, col: 5, row: 4, method: "visit_selector_node", title: "挑选 __calendar_order_lines 与 3 维", points: ["包在 jso_3 外层，50→4 列。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __calendar_order_lines FROM ( /* jso_3 */ ) subq_44` },
+      { order: 34, node_id: "wcc_4", short: "WHERE east/west&VIP", node_type: "WhereFilterNode", mode: "SUBQUERY", parents: ["pfe_12"], sqlLabel: "WHERE\nregion & vip", cols_in: 4, cols_out: 4, col: 5, row: 5, method: "visit_where_constraint_node", title: "时间脊聚合前：地区与 VIP 过滤", points: ["包在 pfe_12 外层加 WHERE。"], sql: `SELECT * FROM ( /* pfe_12 */ ) subq_45 WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)` },
+      { order: 35, node_id: "pfe_13", short: "Select 4列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["wcc_4"], sqlLabel: "SELECT 4列\n聚合前规整", cols_in: 4, cols_out: 4, col: 5, row: 6, method: "visit_selector_node", title: "时间脊聚合前确认 4 列", points: ["包在 wcc_4 外层透传 4 列。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, __calendar_order_lines FROM ( /* wcc_4 */ ) subq_46` },
+      { order: 36, node_id: "am_4", short: "SUM(__cal_orders)", node_type: "AggregateSimpleMetricInputsNode", mode: "SUBQUERY", parents: ["pfe_13"], sqlLabel: "SUM + GROUP BY\n(待连时间脊)", cols_in: 4, cols_out: 4, col: 5, row: 7, method: "visit_aggregate_simple_metric_inputs_node", title: "聚合 __calendar_order_lines", points: ["包在 pfe_13 外层求和，准备作为时间脊 JOIN 的右表。"], sql: `SELECT metric_time__day, user__region, user__vip_flag, SUM(__calendar_order_lines) AS __calendar_order_lines\nFROM ( /* pfe_13 */ ) subq_47 GROUP BY 1, 2, 3` },
+      { order: 37, node_id: "rss_10000", short: "Read mf_time_spine", node_type: "ReadSqlSourceNode", mode: "SUBQUERY", parents: [], table: "mf_time_spine", sqlLabel: "SELECT (11列)\nFROM time_spine", cols_in: 0, cols_out: 11, col: 7, row: 2, method: "visit_source_node", title: "读取日历时间脊物理表 mf_time_spine", points: ["叶子节点，在 SqlPlan 森林中种下新的日历子树：SqlSelect(rss_10000) → SqlTable(mf_time_spine)。"], sql: `SELECT ds AS ds__day, DATE_TRUNC('week', ds) AS ds__week, ... /* 11列 */\nFROM rendered_query_1.mf_time_spine time_spine_src_10000` },
+      { order: 38, node_id: "as_0", short: "Alias ds→metric_time", node_type: "AliasSpecsNode", mode: "SUBQUERY", parents: ["rss_10000"], sqlLabel: "ALIAS\nds→metric_time", cols_in: 11, cols_out: 11, col: 7, row: 3, method: "visit_alias_specs_node", title: "将 ds__day 改名为 metric_time__day", points: ["包在 rss_10000 外层，把 ds__day 映射别名成 metric_time__day。"], sql: `SELECT ds__day AS metric_time__day, ds__week, ... FROM ( /* rss_10000 */ ) subq_49` },
+      { order: 39, node_id: "pfe_14", short: "Select 1列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["as_0"], sqlLabel: "SELECT 1列\nmetric_time__day", cols_in: 11, cols_out: 1, col: 7, row: 4, method: "visit_selector_node", title: "时间脊只留 metric_time__day 1 列", points: ["包在 as_0 外层，11→1 列。"], sql: `SELECT metric_time__day FROM ( /* as_0 */ ) subq_50` },
+      { order: 40, node_id: "ctr_5", short: "TimeRange 1/1~1/7", node_type: "ConstrainTimeRangeNode", mode: "SUBQUERY", parents: ["pfe_14"], sqlLabel: "WHERE time\n[1/1..1/7]", cols_in: 1, cols_out: 1, col: 7, row: 5, method: "visit_constrain_time_range_node", title: "将时间脊裁剪到 7 天 [1/1..1/7]", points: ["包在 pfe_14 外层限制日历范围。"], sql: `SELECT metric_time__day FROM ( /* pfe_14 */ ) subq_51\nWHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'` },
+      { order: 41, node_id: "pfe_15", short: "Select 1列", node_type: "SelectorNode", mode: "SUBQUERY", parents: ["ctr_5"], sqlLabel: "SELECT 1列\n时间脊键", cols_in: 1, cols_out: 1, col: 7, row: 6, method: "visit_selector_node", title: "确认时间脊左表键", points: ["包在 ctr_5 外层透传 metric_time__day。"], sql: `SELECT metric_time__day FROM ( /* ctr_5 */ ) subq_52` },
+      { order: 42, node_id: "jts_0", short: "TimeSpine LEFT JOIN", node_type: "JoinToTimeSpineNode", mode: "SUBQUERY", parents: ["am_4", "pfe_15"], sqlLabel: "TimeSpine LEFT JOIN\nON metric_time", cols_in: 5, cols_out: 4, col: 6, row: 8, method: "visit_join_to_time_spine_node", title: "时间脊融合！pfe_15 作左表 LEFT JOIN am_4", points: ["两棵大子树融合！时间脊 pfe_15 放 FROM（左表），聚合结果 am_4 放 LEFT OUTER JOIN（右表），保留无订单日期行！"], sql: `SELECT subq_53.metric_time__day, subq_48.user__region, subq_48.user__vip_flag, subq_48.__calendar_order_lines\nFROM ( /* pfe_15 时间脊 */ ) subq_53\nLEFT OUTER JOIN ( /* am_4 */ ) subq_48 ON subq_53.metric_time__day = subq_48.metric_time__day` },
+      { order: 43, node_id: "ctr_6", short: "TimeRange 1/1~1/7", node_type: "ConstrainTimeRangeNode", mode: "SUBQUERY", parents: ["jts_0"], sqlLabel: "WHERE time\n[1/1..1/7]", cols_in: 4, cols_out: 4, col: 6, row: 9, method: "visit_constrain_time_range_node", title: "时间脊 JOIN 后时间兜底", points: ["包在 jts_0 外层加时间范围 WHERE。"], sql: `SELECT * FROM ( /* jts_0 */ ) subq_54 WHERE metric_time__day BETWEEN '2024-01-01' AND '2024-01-07'` },
+      { order: 44, node_id: "wcc_5", short: "WHERE east/west&VIP", node_type: "WhereFilterNode", mode: "SUBQUERY", parents: ["ctr_6"], sqlLabel: "WHERE\nregion & vip", cols_in: 4, cols_out: 4, col: 6, row: 10, method: "visit_where_constraint_node", title: "时间脊 JOIN 后外层 WHERE", points: ["包在 ctr_6 外层施加地区与 VIP 条件。"], sql: `SELECT * FROM ( /* ctr_6 */ ) subq_55 WHERE (user__region IN ('east', 'west')) AND (user__vip_flag)` },
+      { order: 45, node_id: "cm_13", short: "COALESCE(..., 0)", node_type: "ComputeMetricsNode", mode: "SUBQUERY", parents: ["wcc_5"], sqlLabel: "COALESCE(x, 0)\ncal_orders", cols_in: 4, cols_out: 4, col: 6, row: 11, method: "visit_compute_metrics_node", title: "补零产出 calendar_order_lines", points: ["包在 wcc_5 外层套 COALESCE(__calendar_order_lines, 0)。顶层 5 路分支全部就绪！"], sql: `SELECT metric_time__day, user__region, user__vip_flag,\n       COALESCE(__calendar_order_lines, 0) AS calendar_order_lines\nFROM ( /* wcc_5 */ ) subq_56` },
+      { order: 46, node_id: "cao_3", short: "5路 FULL OUTER JOIN", node_type: "CombineAggregatedOutputsNode", mode: "SUBQUERY", parents: ["cm_10", "cm_9", "cm_15", "cm_8", "cm_13"], sqlLabel: "5-way FULL JOIN\n7 Metrics", cols_in: 22, cols_out: 10, col: 3, row: 12, method: "visit_combine_aggregated_outputs_node", title: "五路大合并！森林彻底合一成为单棵巨树", points: ["关键时刻：把森林中剩余的 3 棵大子树（cm_10、cm_15、cm_13）与 2 个 CTE 叶子（cm_9_cte、cm_8_cte）全部通过链式 FULL OUTER JOIN 合并成唯一 1 棵巨树！", "输出 3 维 + 7 指标共 10 列。"], sql: `SELECT COALESCE(...) AS metric_time__day, ..., MAX(signup_index), MAX(orders_per_signup), ... /* 7指标 */\nFROM ( /* cm_10 */ ) subq_27\nFULL OUTER JOIN ( /* cm_9_cte */ ) subq_28 ON (...)\nFULL OUTER JOIN ( /* cm_15 */ ) subq_38 ON (...)\nFULL OUTER JOIN ( /* cm_8_cte */ ) subq_39 ON (...)\nFULL OUTER JOIN ( /* cm_13 */ ) subq_57 ON (...)\nGROUP BY 1, 2, 3` },
+      { order: 47, node_id: "obl_1", short: "ORDER BY + LIMIT 20", node_type: "OrderByLimitNode", mode: "SUBQUERY", parents: ["cao_3"], sqlLabel: "ORDER BY 3列\nLIMIT 20", cols_in: 10, cols_out: 10, col: 3, row: 13, method: "visit_order_by_limit_node", title: "包上全局 ORDER BY 与 LIMIT 20", points: ["包在 cao_3 根部外层，附加 ORDER BY metric_time__day, gross_revenue DESC, user__region LIMIT 20。"], sql: `SELECT * FROM ( /* cao_3 */ ) subq_58\nORDER BY metric_time__day, gross_revenue DESC, user__region LIMIT 20` },
+      { order: 48, node_id: "wrd_1", short: "WriteDataTable (INPUT_ORDER)", node_type: "WriteToResultDataTableNode", mode: "SUBQUERY", parents: ["obl_1"], sqlLabel: "WriteDataTable\nINPUT_ORDER", cols_in: 10, cols_out: 10, col: 3, row: 14, method: "visit_write_to_result_data_table_node", title: "按 INPUT_ORDER 重排列顺序（48 步 DFS 结束）", points: ["包在 obl_1 根部外层，按请求顺序排列 10 个输出列。", "至此 DFS 结束！但 4 个 CTE 定义此刻还停留在侧挂池里，尚未接到顶层树根。"], sql: `SELECT user__region, metric_time__day, user__vip_flag, signup_index, ... /* 10列 */\nFROM ( /* obl_1 */ ) subq_59` },
+      { order: 49, node_id: "mount_cte", short: "顶层挂载 WITH", node_type: "DataflowToSqlPlanConverter", mode: "POST_CTE", parents: ["wrd_1"], sqlLabel: "WITH (4 CTEs)\n+ Root SELECT", cols_in: 10, cols_out: 10, col: 3, row: 15, method: "convert_using_specifics() → dataflow_to_sql.py:253", title: "顶层统一挂载 4 个 CTE（dataflow_to_sql.py:253）", points: ["把侧挂池里的 4 个 CTE 子树一次性挂到根 SqlSelectStatementNode.cte_sources 上（绿色虚线连向根节点）！", "此时达到 dataflow_to_sql.py:253：得到语义完整但尚未优化的原始 SqlPlan 树。"], sql: `WITH sma_10001_cte AS ( /* 48列 */ ), sma_10002_cte AS ( /* 39列 */ ),\n     cm_8_cte AS (...), cm_9_cte AS (...)\nSELECT user__region, metric_time__day, ... FROM ( /* 48层子查询树 */ ) subq_59` },
+      { order: 50, node_id: "opt_render", short: "O5 优化折叠 + 渲染", node_type: "Optimizers + SqlPlanRenderer", mode: "POST_OPT", parents: ["mount_cte"], sqlLabel: "O5 折叠后 SqlPlan\n→ SQL 原文", cols_in: 10, cols_out: 10, col: 3, row: 16, method: "optimizer.optimize(sql_node) → render_sql_plan()", title: "O5 SQL 优化器大幅折叠子树 → 渲染最终 SQL 原文", points: ["观察右侧 SqlPlan 拓扑的剧变：列裁剪把 sma_10001_cte 48→6 列、sma_10002_cte 39→7 列；子查询折叠把 48 层套壳压扁成极简的最终 SQL 树！", "最后由 PostgresSqlPlanRenderer 渲染为最终 SQL 字符串。"], sql: `WITH sma_10001_cte AS ( /* 6列 */ ), sma_10002_cte AS ( /* 7列 */ ),\n     cm_8_cte AS ( /* 2层 */ ), cm_9_cte AS ( /* 比率 */ )\nSELECT COALESCE(...) AS user__region, ... /* 10列 */\nFROM subq_27 FULL OUTER JOIN subq_28 ... FULL OUTER JOIN subq_57\nGROUP BY 1, 2, 3 ORDER BY metric_time__day, gross_revenue DESC, user__region LIMIT 20` }
+    ];
+
+    const stepById = Object.fromEntries(STEPS.map(s => [s.node_id, s]));
+    const DF_NODES = STEPS.slice(0, 48);
+
+    let currentStep = 1;
+    let playTimer = null;
+    let dfZoom = 0.82;
+    let sqlZoom = 0.88;
+    let lastSqlFocus = null;
+
+    function cssVar(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+
+    function svgEl(tag, attrs = {}, text = null) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      if (text !== null) el.textContent = text;
+      return el;
+    }
+
+    // LEFT SVG: DATAFLOWPLAN DAG
+    const DF_NODE_W = 138, DF_NODE_H = 44, DF_COL_GAP = 162, DF_ROW_GAP = 68, DF_PAD_X = 28, DF_PAD_Y = 28;
+    function dfPos(s) {
+      return { x: DF_PAD_X + s.col * DF_COL_GAP, y: DF_PAD_Y + s.row * DF_ROW_GAP };
+    }
+
+    function renderDataflowSvg(stepNum) {
+      const svg = document.getElementById("df-svg");
+      svg.innerHTML = "";
+      const maxCol = Math.max(...DF_NODES.map(s => s.col));
+      const maxRow = Math.max(...DF_NODES.map(s => s.row));
+      const rawW = DF_PAD_X * 2 + (maxCol + 1) * DF_COL_GAP;
+      const rawH = DF_PAD_Y * 2 + (maxRow + 1) * DF_ROW_GAP;
+
+      svg.setAttribute("width", Math.round(rawW * dfZoom));
+      svg.setAttribute("height", Math.round(rawH * dfZoom));
+      svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+
+      const cPrimary = cssVar("--primary"), cWarning = cssVar("--warning"), cSuccess = cssVar("--success");
+      const cBorder = cssVar("--border"), cCard = cssVar("--card"), cContent = cssVar("--content");
+      const cFg = cssVar("--fg"), cMuted = cssVar("--muted"), cPrimaryFg = cssVar("--primary-fg");
+
+      const defs = svgEl("defs");
+      const mk = (id, col) => {
+        const m = svgEl("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
+        m.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: col }));
+        return m;
+      };
+      defs.appendChild(mk("df-arr-dim", cBorder));
+      defs.appendChild(mk("df-arr-done", cMuted));
+      defs.appendChild(mk("df-arr-parent", cWarning));
+      svg.appendChild(defs);
+
+      const cur = STEPS[stepNum - 1];
+      const curParents = new Set(cur.parents);
+
+      const edgeGroup = svgEl("g");
+      for (const s of DF_NODES) {
+        const to = dfPos(s);
+        for (const pid of s.parents) {
+          const ps = stepById[pid];
+          if (!ps || ps.order > 48) continue;
+          const from = dfPos(ps);
+          const x1 = from.x + DF_NODE_W / 2, y1 = from.y + DF_NODE_H;
+          const x2 = to.x + DF_NODE_W / 2, y2 = to.y;
+          const midY = (y1 + y2) / 2;
+          const isActive = s.order === stepNum && curParents.has(pid);
+          const isDone = s.order <= stepNum && ps.order <= stepNum;
+          const isCteReuse = ps.mode === "CTE_CREATE" && s.order > ps.order;
+          edgeGroup.appendChild(svgEl("path", {
+            d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
+            fill: "none",
+            stroke: isActive ? cWarning : (isDone ? cMuted : cBorder),
+            "stroke-width": isActive ? "2.8" : (isDone ? "1.5" : "1"),
+            "stroke-dasharray": isCteReuse ? "5,4" : "none",
+            opacity: isActive ? "1" : (isDone ? "0.85" : "0.4"),
+            "marker-end": `url(#${isActive ? "df-arr-parent" : (isDone ? "df-arr-done" : "df-arr-dim")})`,
+            class: isActive ? "pulse-edge" : ""
+          }));
+        }
+      }
+      svg.appendChild(edgeGroup);
+
+      const nodeGroup = svgEl("g");
+      for (const s of DF_NODES) {
+        const { x, y } = dfPos(s);
+        const isCurrent = s.order === stepNum;
+        const isParent = curParents.has(s.node_id);
+        const isVisited = s.order <= stepNum;
+        const isCte = s.mode === "CTE_CREATE";
+
+        const g = svgEl("g", { class: "svg-node" });
+        g.addEventListener("click", () => { stopPlay(); goToStep(s.order); });
+
+        let stroke = cBorder, sw = 1.2, fill = isVisited ? cCard : cContent;
+        if (isCurrent) { stroke = cPrimary; sw = 2.8; fill = cCard; }
+        else if (isParent) { stroke = cWarning; sw = 2.5; fill = cCard; }
+        else if (isCte && isVisited) { stroke = cSuccess; sw = 1.8; }
+
+        g.appendChild(svgEl("rect", {
+          x, y, width: DF_NODE_W, height: DF_NODE_H, rx: 8,
+          fill, stroke, "stroke-width": sw,
+          "stroke-dasharray": !isVisited && !isParent ? "4,3" : "none",
+          opacity: isVisited || isParent || isCurrent ? "1" : "0.48"
+        }));
+
+        g.appendChild(svgEl("text", {
+          x: x + 8, y: y + 17, "font-size": "12", "font-family": "ui-monospace, monospace", "font-weight": "700",
+          fill: isCurrent ? cPrimary : (isParent ? cWarning : (isVisited ? cFg : cMuted))
+        }, `#${s.order} ${s.node_id}`));
+
+        if (isCte) {
+          g.appendChild(svgEl("rect", { x: x + DF_NODE_W - 34, y: y + 5, width: 28, height: 15, rx: 4, fill: cSuccess }));
+          g.appendChild(svgEl("text", { x: x + DF_NODE_W - 20, y: y + 16, "font-size": "10", "font-weight": "700", "text-anchor": "middle", fill: cPrimaryFg }, "CTE"));
+        }
+
+        g.appendChild(svgEl("text", {
+          x: x + 8, y: y + 34, "font-size": "12", fill: cMuted,
+          opacity: isVisited || isParent || isCurrent ? "0.95" : "0.6"
+        }, s.short.slice(0, 17)));
+
+        nodeGroup.appendChild(g);
+      }
+      svg.appendChild(nodeGroup);
+    }
+
+    // RIGHT SVG: DYNAMICALLY GROWING SQLPLAN SUBTREE FOREST
+    function buildSqlForestState(stepNum) {
+      if (stepNum === 50) {
+        const ctes = [
+          { alias: "sma_10001_cte (6列)", root: { id: "o1", label: "SELECT 6列\nmetric_time, user, 4 metrics", step: 2, children: [{ id: "ot1", label: "SqlTable\norder_detail", isTable: true, step: 1, children: [] }] } },
+          { alias: "sma_10002_cte (7列)", root: { id: "o2", label: "SELECT 7列\nmetric_time, user, region, vip", step: 5, children: [{ id: "ot2", label: "SqlTable\nuser", isTable: true, step: 4, children: [] }] } },
+          { alias: "cm_8_cte (user_signups)", root: { id: "o3", label: "SUM(user_signups)\nWHERE region & vip", step: 18, children: [{ id: "o3i", label: "WHERE time [1/1..1/7]\nFROM sma_10002_cte", isCteRef: true, step: 13, children: [] }] } },
+          { alias: "cm_9_cte (orders_per_signup)", root: { id: "o4", label: "Ratio / NULLIF\nFULL OUTER JOIN", step: 20, children: [
+            { id: "o4l", label: "SUM(order_lines)\nLEFT JOIN sma_10002_cte", step: 12, children: [
+              { id: "o4ll", label: "Read CTE\nsma_10001_cte", isCteRef: true, step: 3, children: [] },
+              { id: "o4lr", label: "Read CTE\nsma_10002_cte", isCteRef: true, step: 6, children: [] }
+            ] },
+            { id: "o4r", label: "Read CTE\ncm_8_cte", isCteRef: true, step: 18, children: [] }
+          ] } }
+        ];
+        const root = {
+          id: "oroot", label: "Final SELECT (10列)\nORDER BY + LIMIT 20", isNew: true, step: 50,
+          children: [
+            { id: "ob1", label: "signup_index\nratio * 100", step: 21, children: [{ id: "ob1c", label: "Read CTE\ncm_9_cte", isCteRef: true, step: 20, children: [] }] },
+            { id: "ob2", label: "Read CTE\ncm_9_cte", isCteRef: true, step: 20, children: [] },
+            { id: "ob3", label: "3x SUM (rev/units/lines)\nLEFT JOIN sma_10002_cte", step: 29, children: [
+              { id: "ob3l", label: "Read CTE\nsma_10001_cte", isCteRef: true, step: 22, children: [] },
+              { id: "ob3r", label: "Read CTE\nsma_10002_cte", isCteRef: true, step: 23, children: [] }
+            ] },
+            { id: "ob4", label: "Read CTE\ncm_8_cte", isCteRef: true, step: 18, children: [] },
+            { id: "ob5", label: "COALESCE(cal_orders, 0)\nTimeSpine LEFT JOIN", step: 45, children: [
+              { id: "ob5l", label: "SqlTable\nmf_time_spine", isTable: true, step: 37, children: [] },
+              { id: "ob5r", label: "SUM(cal_orders)\nFROM sma_10001_cte", isCteRef: true, step: 36, children: [] }
+            ] }
+          ]
+        };
+        return { ctes, activeRoots: [root], mounted: true, isO5: true };
+      }
+
+      const limit = Math.min(stepNum, 48);
+      const activeMap = new Map();
+      const cteSet = new Set();
+      const ctes = [];
+      let uid = 0;
+
+      for (let i = 1; i <= limit; i++) {
+        const s = STEPS[i - 1];
+        const isCurrent = i === stepNum;
+        const children = [];
+
+        if (s.parents.length === 0) {
+          children.push({ id: `tbl_${++uid}`, label: `SqlTable\n${s.table}`, isTable: true, step: i, isNew: isCurrent, children: [] });
+        } else {
+          const orderedParents = s.node_type === "JoinToTimeSpineNode" ? [s.parents[1], s.parents[0]] : s.parents;
+          for (const pid of orderedParents) {
+            if (cteSet.has(pid)) {
+              const ps = stepById[pid];
+              children.push({ id: `cteref_${++uid}`, label: `Read CTE\n${ps.cte}`, isCteRef: true, isParentAttach: isCurrent, step: ps.order, children: [] });
+            } else if (activeMap.has(pid)) {
+              const sub = activeMap.get(pid);
+              if (isCurrent) sub.isParentAttach = true;
+              children.push(sub);
+              activeMap.delete(pid);
+            }
+          }
+        }
+
+        const newNode = {
+          id: `sql_${s.node_id}_${++uid}`,
+          label: `${s.node_id}\n${s.sqlLabel.split("\n")[0]}`,
+          isNew: isCurrent,
+          step: i,
+          children
+        };
+
+        if (s.mode === "CTE_CREATE") {
+          cteSet.add(s.node_id);
+          ctes.push({ alias: s.cte, root: newNode });
+        } else {
+          activeMap.set(s.node_id, newNode);
+        }
+      }
+
+      return { ctes, activeRoots: Array.from(activeMap.values()), mounted: stepNum >= 49, isO5: false };
+    }
+
+    const SQL_W = 136, SQL_H = 48, SQL_XGAP = 18, SQL_YGAP = 68;
+    function measureTree(node) {
+      if (!node.children || node.children.length === 0) { node._width = SQL_W; node._depth = 1; return; }
+      let totalW = 0, maxD = 0;
+      for (const ch of node.children) { measureTree(ch); totalW += ch._width; if (ch._depth > maxD) maxD = ch._depth; }
+      totalW += SQL_XGAP * (node.children.length - 1);
+      node._width = Math.max(SQL_W, totalW);
+      node._depth = maxD + 1;
+    }
+    function assignCoords(node, leftX, topY) {
+      node._x = leftX + (node._width - SQL_W) / 2;
+      node._y = topY;
+      if (!node.children || node.children.length === 0) return;
+      let curX = leftX;
+      const childrenTotal = node.children.reduce((acc, c) => acc + c._width, 0) + SQL_XGAP * (node.children.length - 1);
+      if (childrenTotal < node._width) curX += (node._width - childrenTotal) / 2;
+      for (const ch of node.children) { assignCoords(ch, curX, topY + SQL_YGAP); curX += ch._width + SQL_XGAP; }
+    }
+    function countNodes(node) { return 1 + (node.children || []).reduce((a, c) => a + countNodes(c), 0); }
+
+    function renderSqlForestSvg(stepNum) {
+      const svg = document.getElementById("sql-svg");
+      svg.innerHTML = "";
+      const state = buildSqlForestState(stepNum);
+
+      const cPrimary = cssVar("--primary"), cWarning = cssVar("--warning"), cSuccess = cssVar("--success");
+      const cBorder = cssVar("--border"), cCard = cssVar("--card"), cContent = cssVar("--content");
+      const cFg = cssVar("--fg"), cMuted = cssVar("--muted"), cPrimaryFg = cssVar("--primary-fg");
+
+      let cteRowW = 24, cteMaxH = 0;
+      const cteBoxes = [];
+      for (const c of state.ctes) {
+        measureTree(c.root);
+        const boxW = c.root._width + 24, boxH = c.root._depth * SQL_YGAP + 22;
+        cteBoxes.push({ alias: c.alias, root: c.root, bx: cteRowW, by: 40, bw: boxW, bh: boxH });
+        assignCoords(c.root, cteRowW + 12, 68);
+        cteRowW += boxW + 20;
+        if (boxH > cteMaxH) cteMaxH = boxH;
+      }
+
+      const forestStartY = state.ctes.length > 0 ? (40 + cteMaxH + 54) : 44;
+      let forestW = 24, forestMaxH = 0;
+      for (const root of state.activeRoots) {
+        measureTree(root);
+        assignCoords(root, forestW, forestStartY);
+        forestW += root._width + 32;
+        const h = root._depth * SQL_YGAP;
+        if (h > forestMaxH) forestMaxH = h;
+      }
+
+      const rawW = Math.max(660, cteRowW + 24, forestW + 24);
+      const rawH = Math.max(500, forestStartY + forestMaxH + 40);
+      svg.setAttribute("width", Math.round(rawW * sqlZoom));
+      svg.setAttribute("height", Math.round(rawH * sqlZoom));
+      svg.setAttribute("viewBox", `0 0 ${rawW} ${rawH}`);
+
+      const totalTreeNodes = state.activeRoots.reduce((a, r) => a + countNodes(r), 0) + state.ctes.reduce((a, c) => a + countNodes(c.root), 0);
+      document.getElementById("sql-tree-stats").textContent = state.isO5
+        ? `O5 精简树 · ${state.ctes.length} CTE + 1 根 (${totalTreeNodes} 节点)`
+        : `${state.activeRoots.length} 棵活跃子树 · ${state.ctes.length} 个 CTE · 共 ${totalTreeNodes} 节点`;
+
+      const defs = svgEl("defs");
+      const mk = (id, col) => {
+        const m = svgEl("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
+        m.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: col }));
+        return m;
+      };
+      defs.appendChild(mk("sql-arr-norm", cMuted));
+      defs.appendChild(mk("sql-arr-new", cPrimary));
+      defs.appendChild(mk("sql-arr-cte", cSuccess));
+      svg.appendChild(defs);
+
+      if (state.ctes.length > 0) {
+        svg.appendChild(svgEl("text", { x: 24, y: 24, "font-size": "13", "font-weight": "700", fill: cSuccess },
+          state.mounted ? "WITH CTE 定义区（已挂载到顶层 cte_sources）" : "侧挂 CTE 缓存池（暂存中，DFS 结束后统一挂到顶层 WITH）"
+        ));
+        for (const box of cteBoxes) {
+          svg.appendChild(svgEl("rect", {
+            x: box.bx, y: box.by, width: box.bw, height: box.bh, rx: 10,
+            fill: cContent, stroke: cSuccess, "stroke-width": state.mounted ? "2" : "1.4", "stroke-dasharray": "6,4", opacity: "0.75"
+          }));
+          svg.appendChild(svgEl("text", { x: box.bx + 10, y: box.by + 18, "font-size": "12", "font-family": "ui-monospace, monospace", "font-weight": "700", fill: cSuccess }, box.alias));
+        }
+      }
+
+      svg.appendChild(svgEl("text", { x: 24, y: forestStartY - 16, "font-size": "13", "font-weight": "700", fill: cFg },
+        state.isO5
+          ? "O5 优化后的最终 SqlPlan 主树（多层套壳已压扁）"
+          : (state.activeRoots.length === 1 && stepNum >= 46
+              ? "活跃 SqlPlan 主树（5 路分支已合一！）"
+              : `当前活跃的 SqlPlan 子树森林（${state.activeRoots.length} 棵待合并子树，新节点持续向上包裹父子树）`)
+      ));
+
+      if (state.mounted && state.activeRoots.length > 0) {
+        const mainRoot = state.activeRoots[0];
+        const rx = mainRoot._x + SQL_W / 2, ry = mainRoot._y;
+        for (const box of cteBoxes) {
+          const sx = box.bx + box.bw / 2, sy = box.by + box.bh, midY = (sy + ry) / 2;
+          svg.appendChild(svgEl("path", {
+            d: `M ${sx} ${sy} C ${sx} ${midY}, ${rx} ${midY}, ${rx} ${ry}`,
+            fill: "none", stroke: cSuccess, "stroke-width": "2", "stroke-dasharray": "6,4",
+            "marker-end": "url(#sql-arr-cte)", class: stepNum === 49 ? "pulse-edge" : ""
+          }));
+        }
+      }
+
+      let focusNode = null;
+      function drawSubtree(node) {
+        if (node.isNew) focusNode = node;
+        for (const ch of (node.children || [])) {
+          const x1 = node._x + SQL_W / 2, y1 = node._y + SQL_H;
+          const x2 = ch._x + SQL_W / 2, y2 = ch._y, midY = (y1 + y2) / 2;
+          const isNewEdge = node.isNew;
+          svg.appendChild(svgEl("path", {
+            d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
+            fill: "none",
+            stroke: isNewEdge ? cPrimary : (ch.isCteRef ? cSuccess : cMuted),
+            "stroke-width": isNewEdge ? "2.6" : "1.5",
+            "stroke-dasharray": ch.isCteRef ? "4,3" : "none",
+            "marker-end": `url(#${isNewEdge ? "sql-arr-new" : (ch.isCteRef ? "sql-arr-cte" : "sql-arr-norm")})`,
+            class: isNewEdge ? "pulse-edge" : ""
+          }));
+          drawSubtree(ch);
+        }
+
+        const g = svgEl("g", { class: "svg-node" });
+        if (node.step) g.addEventListener("click", () => { stopPlay(); goToStep(node.step); });
+
+        let fill = cCard, stroke = cBorder, sw = 1.4;
+        if (node.isNew) { stroke = cPrimary; sw = 2.8; }
+        else if (node.isParentAttach) { stroke = cWarning; sw = 2.4; }
+        else if (node.isCteRef) { stroke = cSuccess; sw = 1.8; fill = cContent; }
+        else if (node.isTable) { stroke = cMuted; sw = 1.4; fill = cContent; }
+
+        g.appendChild(svgEl("rect", {
+          x: node._x, y: node._y, width: SQL_W, height: SQL_H, rx: node.isTable || node.isCteRef ? 16 : 8,
+          fill, stroke, "stroke-width": sw, "stroke-dasharray": node.isCteRef ? "4,2" : "none"
+        }));
+
+        const lines = node.label.split("\n");
+        g.appendChild(svgEl("text", {
+          x: node._x + 10, y: node._y + 18, "font-size": "12", "font-family": "ui-monospace, monospace", "font-weight": "700",
+          fill: node.isNew ? cPrimary : (node.isCteRef ? cSuccess : (node.isParentAttach ? cWarning : cFg))
+        }, lines[0].slice(0, 17)));
+        if (lines[1]) {
+          g.appendChild(svgEl("text", { x: node._x + 10, y: node._y + 36, "font-size": "12", fill: cMuted }, lines[1].slice(0, 18)));
+        }
+        if (node.isNew) {
+          g.appendChild(svgEl("rect", { x: node._x + SQL_W - 36, y: node._y - 9, width: 34, height: 16, rx: 4, fill: cPrimary }));
+          g.appendChild(svgEl("text", { x: node._x + SQL_W - 19, y: node._y + 3, "font-size": "10", "font-weight": "700", "text-anchor": "middle", fill: cPrimaryFg }, "NEW"));
+        }
+        svg.appendChild(g);
+      }
+
+      for (const box of cteBoxes) drawSubtree(box.root);
+      for (const root of state.activeRoots) drawSubtree(root);
+      return focusNode;
+    }
+
+    function centerDfOnCurrent() {
+      const s = STEPS[Math.min(currentStep, 48) - 1];
+      const vp = document.getElementById("df-viewport");
+      const p = dfPos(s);
+      vp.scrollTo({ left: Math.max(0, (p.x + DF_NODE_W / 2) * dfZoom - vp.clientWidth / 2), top: Math.max(0, (p.y + DF_NODE_H / 2) * dfZoom - vp.clientHeight / 2), behavior: "smooth" });
+    }
+    function centerSqlOnFocus() {
+      if (!lastSqlFocus) return;
+      const vp = document.getElementById("sql-viewport");
+      vp.scrollTo({ left: Math.max(0, (lastSqlFocus._x + SQL_W / 2) * sqlZoom - vp.clientWidth / 2), top: Math.max(0, (lastSqlFocus._y + SQL_H / 2) * sqlZoom - vp.clientHeight / 2), behavior: "smooth" });
+    }
+
+    function renderStep(stepNum, autoCenter = true) {
+      currentStep = stepNum;
+      const s = STEPS[stepNum - 1];
+
+      document.getElementById("step-counter").textContent = `Step ${stepNum} / ${STEPS.length}`;
+      document.getElementById("step-slider").value = stepNum;
+      document.getElementById("step-phase-badge").textContent =
+        stepNum <= 48 ? "阶段 1 · DFS 递归建树" : (stepNum === 49 ? "阶段 2 · 顶层挂载 WITH" : "阶段 3 · O5 优化折叠");
+
+      document.getElementById("btn-prev").disabled = stepNum === 1;
+      document.getElementById("btn-next").disabled = stepNum === STEPS.length;
+
+      document.getElementById("cur-node-id").textContent = s.node_id;
+      document.getElementById("cur-node-type").textContent = s.node_type;
+      document.getElementById("cur-title").textContent = `#${s.order} ${s.title}`;
+      document.getElementById("cur-visitor-method").textContent = s.method;
+
+      const mb = document.getElementById("cur-mode-badge");
+      if (s.mode === "CTE_CREATE") { mb.textContent = `抽取 CTE (${s.cte})`; mb.className = "badge badge-success"; }
+      else if (s.mode === "POST_CTE") { mb.textContent = "顶层挂载 WITH"; mb.className = "badge badge-warning"; }
+      else if (s.mode === "POST_OPT") { mb.textContent = "O5 优化 + 渲染"; mb.className = "badge badge-primary"; }
+      else { mb.textContent = "SUBQUERY"; mb.className = "badge"; }
+
+      document.getElementById("parent-count-badge").textContent = `${s.parents.length} 个父节点`;
+      const pc = document.getElementById("parent-cards");
+      pc.innerHTML = "";
+      if (s.parents.length === 0) {
+        pc.innerHTML = `<span class="muted">无 parentNode（叶子源表）</span>`;
+      } else {
+        for (const pid of s.parents) {
+          const ps = stepById[pid];
+          const isCte = ps && ps.mode === "CTE_CREATE";
+          const btn = document.createElement("button");
+          btn.className = "btn btn-sm mono";
+          btn.onclick = () => { if (ps) { stopPlay(); goToStep(ps.order); } };
+          btn.innerHTML = `<span style="color: var(--warning); font-weight: 700;">${pid}</span> <span class="muted">${isCte ? `(${ps.cte})` : `(${ps ? ps.cols_out : "?"}列)`}</span>`;
+          pc.appendChild(btn);
+        }
+      }
+
+      document.getElementById("transform-points").innerHTML = s.points.map(p => `<li>${p}</li>`).join("");
+      document.getElementById("sql-preview").textContent = s.sql;
+      document.getElementById("col-change-badge").textContent =
+        s.parents.length === 0 ? `展开 ${s.cols_out} 列` : `${s.cols_in} 列输入 → ${s.cols_out} 列输出`;
+
+      renderDataflowSvg(stepNum);
+      lastSqlFocus = renderSqlForestSvg(stepNum);
+      if (autoCenter) { centerDfOnCurrent(); centerSqlOnFocus(); }
+    }
+
+    function goToStep(n) { renderStep(Math.max(1, Math.min(STEPS.length, n)), true); }
+    function stopPlay() {
+      if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("btn-play").textContent = "▶ 自动播放"; }
+    }
+    function togglePlay() {
+      if (playTimer) stopPlay();
+      else {
+        if (currentStep >= STEPS.length) goToStep(1);
+        document.getElementById("btn-play").textContent = "⏸ 暂停播放";
+        const ms = Number(document.getElementById("speed-select").value) || 1400;
+        playTimer = setInterval(() => { if (currentStep >= STEPS.length) stopPlay(); else goToStep(currentStep + 1); }, ms);
+      }
+    }
+
+    document.getElementById("btn-prev").onclick = () => { stopPlay(); goToStep(currentStep - 1); };
+    document.getElementById("btn-next").onclick = () => { stopPlay(); goToStep(currentStep + 1); };
+    document.getElementById("btn-reset").onclick = () => { stopPlay(); goToStep(1); };
+    document.getElementById("btn-play").onclick = togglePlay;
+    document.getElementById("speed-select").onchange = () => { if (playTimer) { stopPlay(); togglePlay(); } };
+    document.getElementById("step-slider").oninput = (e) => { stopPlay(); goToStep(Number(e.target.value)); };
+    document.querySelectorAll(".jump-btn").forEach(b => b.onclick = () => { stopPlay(); goToStep(Number(b.dataset.jump)); });
+
+    document.getElementById("df-zoom-in").onclick = () => { dfZoom = Math.min(1.5, +(dfZoom + 0.12).toFixed(2)); document.getElementById("df-zoom-label").textContent = Math.round(dfZoom * 100) + "%"; renderDataflowSvg(currentStep); };
+    document.getElementById("df-zoom-out").onclick = () => { dfZoom = Math.max(0.45, +(dfZoom - 0.12).toFixed(2)); document.getElementById("df-zoom-label").textContent = Math.round(dfZoom * 100) + "%"; renderDataflowSvg(currentStep); };
+    document.getElementById("df-center").onclick = centerDfOnCurrent;
+
+    document.getElementById("sql-zoom-in").onclick = () => { sqlZoom = Math.min(1.5, +(sqlZoom + 0.12).toFixed(2)); document.getElementById("sql-zoom-label").textContent = Math.round(sqlZoom * 100) + "%"; lastSqlFocus = renderSqlForestSvg(currentStep); };
+    document.getElementById("sql-zoom-out").onclick = () => { sqlZoom = Math.max(0.4, +(sqlZoom - 0.12).toFixed(2)); document.getElementById("sql-zoom-label").textContent = Math.round(sqlZoom * 100) + "%"; lastSqlFocus = renderSqlForestSvg(currentStep); };
+    document.getElementById("sql-center").onclick = centerSqlOnFocus;
+
+    document.getElementById("btn-theme").onclick = () => {
+      const isDark = document.documentElement.classList.toggle("dark");
+      document.getElementById("btn-theme").textContent = isDark ? "☀️ 浅色" : "🌙 深色";
+      renderStep(currentStep, false);
+    };
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight") { stopPlay(); goToStep(currentStep + 1); }
+      else if (e.key === "ArrowLeft") { stopPlay(); goToStep(currentStep - 1); }
+      else if (e.key === " ") { e.preventDefault(); togglePlay(); }
+    });
+
+    renderStep(1, true);
+  </script>
+</body>
+</html>

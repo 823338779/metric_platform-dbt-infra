@@ -1,4 +1,4 @@
-"""在原单测上旁听两次 DFS，记录 Visitor、SOURCE_SCAN 合并过程和两版 SQL。
+"""在原单测上旁听两次 DFS，记录 SOURCE_SCAN、SQL Visitor 的节点返回和两版 SQL。
 
 从 vendor/metricflow 运行。默认只输出轨迹，传 --export 才写入同目录的教学快照。
 """
@@ -19,6 +19,7 @@ from types import FrameType
 from typing import ParamSpec, TypedDict, cast
 
 import pytest
+from trace_sql_visitor import SqlVisitorTrace
 from typing_extensions import NotRequired
 
 from metricflow.dataflow.builder.dataflow_plan_builder import DataflowPlanBuilder
@@ -150,6 +151,7 @@ class Trace:
         self.blocked: dict[str, str] | None = None
         self.original: tuple[MetricFlowEngine, MetricFlowQueryRequest] | None = None
         self.control_sql = ""
+        self.sql_visitor = SqlVisitorTrace()
         self.stage = "SQL plan"
         self.sql = ""
 
@@ -169,6 +171,10 @@ class Trace:
 
     def on_call(self, frame: FrameType, event: str, arg: object) -> Callable[[FrameType, str, object], None] | None:
         code = frame.f_code
+        if code is DataflowToSqlPlanConverter.convert_using_specifics.__code__:
+            self.sql_visitor.active = True
+        if self.sql_visitor.active and code in self.sql_visitor.methods:
+            return self.sql_visitor.observe
         if code is MetricFlowEngine._create_execution_plan.__code__:
             self.original = (frame.f_locals["self"], frame.f_locals["mf_query_request"])
             return None
@@ -254,10 +260,14 @@ class Trace:
                     self.nodes[query.node_id.str_value]["out"] = branch.node_id.id_str
         elif code is DataflowToSqlPlanConverter.convert_using_specifics.__code__:
             if event == "line" and frame.f_lineno == self.optimize_line:
+                if self.sql_visitor.active:
+                    self.sql_visitor.initial = local["sql_node"]
+                    self.sql_visitor.active = False
                 self.stages.append(sql_stats(self.stage, local["sql_node"]))
                 self.stage = type(local["optimizer"]).__name__
             elif event == "return" and result is not None:
                 self.stages.append(sql_stats(self.stage, local["sql_node"]))
+                self.sql_visitor.optimized = local["sql_node"]
         elif event == "return" and result is not None and code is DataflowPlanBuilder.build_plan.__code__:
             self.before = dataflow_graph(local["plan"].sink_node)
             self.after = dataflow_graph(cast(DataflowPlan, result).sink_node)
@@ -293,7 +303,12 @@ class Trace:
         print(
             f"O5 without / with SOURCE_SCAN: {len(self.control_sql.splitlines())} / {len(self.sql.splitlines())} lines"
         )
+        if self.sql_visitor.datasets.keys() != self.after.keys():
+            raise RuntimeError("实际完成 SQL 转换的节点与优化后的数据流图不一致。")
+        print(f"SQL Visitor: {len(self.sql_visitor.datasets)} nodes, {len(self.sql_visitor.events)} returns")
         if export:
+            sql_payload = json.dumps(self.sql_visitor.snapshot(), ensure_ascii=False, separators=(",", ":"))
+            (HERE / "sql-visitor-data.js").write_text("window.SQL_VISITS = " + sql_payload + ";\n", encoding="utf-8")
             temporary = {k: v for k, v in self.scan_nodes.items() if k not in self.before and k not in self.after}
             data = dict(
                 pops=self.pops,
@@ -314,7 +329,7 @@ class Trace:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--export", action="store_true", help="更新 case10-data.js 和两份 SQL")
+    parser.add_argument("--export", action="store_true", help="更新两份教学快照和两份 SQL")
     args = parser.parse_args()
     probe = Trace()
     output = io.StringIO()

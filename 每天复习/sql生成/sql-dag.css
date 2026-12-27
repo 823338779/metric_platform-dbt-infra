@@ -1,0 +1,169 @@
+/* 复用 DAG Studio 的主题变量和按钮样式。 */
+.bar, .tools, .bar nav, .links, .lesson-head, .graph-top, .graph-tools, .toggles, .tabs, .reads, .fields {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
+}
+.bar, .lesson-head, .graph-top, .graph-tools { justify-content: space-between; }
+.bar { padding: 12px 3%; background: var(--surface); border-bottom: 1px solid var(--border); }
+.bar nav, .tabs, .toggles { gap: 4px; }
+nav a, .tabs button {
+  display: inline-block; padding: 7px 12px; color: var(--muted); font-size: 13px; font-weight: 600; border-radius: 7px;
+}
+nav a:hover, .tabs button:hover { text-decoration: none; background: var(--surface-hover); color: var(--ink); }
+nav a.active, .tabs [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.tools, .links, .graph-tools { font-size: 13px; font-weight: 550; }
+main { width: min(94%, 1500px); margin: 24px auto 56px; }
+.panel { min-width: 0; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow-xs); padding: 22px; }
+h1 { font-size: clamp(23px, 2.1vw, 32px); letter-spacing: -.03em; }
+h2 { font-size: 18px; }
+h3 { font-size: 16px; }
+p { color: var(--ink-2); margin: 9px 0; line-height: 1.8; overflow-wrap: anywhere; }
+small { display: block; color: var(--accent); font: 600 12px/1.55 var(--mono); overflow-wrap: anywhere; }
+.links { margin-top: 15px; }
+pre {
+  margin-top: 10px; padding: 17px; color: var(--code-ink); background: var(--code-bg);
+  line-height: 1.68; font-size: 13px; max-height: 420px; overflow: auto; border-radius: 9px; tab-size: 2;
+}
+.sheet { max-height: 480px; overflow: auto; margin-top: 12px; border: 1px solid var(--border); border-radius: 9px; }
+table { border-collapse: collapse; text-align: left; width: 100%; font-size: 13px; }
+td, th { padding: 10px 12px; min-width: 112px; }
+td { border-top: 1px solid var(--border); vertical-align: top; }
+th { position: sticky; top: 0; color: var(--muted); background: var(--surface-2); white-space: nowrap; }
+td code { font-size: 12px; }
+td strong { color: var(--emerald); font: 600 11px var(--mono); }
+td:last-child code { display: block; min-width: 170px; overflow-wrap: anywhere; }
+tbody tr:hover { background: var(--surface-2); }
+details { margin-top: 18px; }
+summary { cursor: pointer; color: var(--ink-2); font-weight: 600; }
+
+#guide-view { max-width: 1240px; margin: 0 auto; }
+.intro { padding: 12px 0 16px; }
+.intro h1 { font-size: clamp(26px, 3vw, 40px); margin: 5px 0; }
+.intro p { max-width: 815px; font-size: 15px; }
+.route, .routes, .guide-step { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px; margin-bottom: 18px; }
+.route a { border: 1px solid var(--border); background: var(--surface); border-radius: 11px; padding: 16px 18px; font-size: 13px; color: var(--muted); }
+.route a:hover { border-color: var(--accent-border); text-decoration: none; box-shadow: var(--shadow-xs); }
+.route span { color: var(--accent); font: 600 13px var(--mono); }
+.route b { display: block; color: var(--ink); font-size: 20px; margin: 7px 0 2px; }
+.guide-step { grid-template-columns: 1fr 1.1fr; gap: 28px; margin-bottom: 28px; }
+.guide-step div { min-width: 0; }
+.guide-step pre { margin-top: 0; }
+.routes { grid-template-columns: repeat(3, minmax(0,1fr)); margin-top: 12px; }
+.routes .panel { display: flex; flex-direction: column; }
+.routes .links { margin-top: auto; padding-top: 8px; gap: 8px; }
+.reads { gap: 8px 18px; font-family: var(--mono); }
+.cte-list td { vertical-align: middle; white-space: nowrap; }
+
+#trace-view { display: grid; grid-template-columns: 265px minmax(0,1fr); gap: 24px; align-items: start; }
+.rail { position: sticky; top: 16px; padding: 16px 10px 10px; }
+.rail h2, .rail p { margin: 0 8px; }
+.rail p { color: var(--muted); font-size: 13px; }
+.rail input {
+  width: 100%; padding: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
+  border-radius: 7px; font: inherit; margin: 12px auto;
+}
+#event-list { position: relative; max-height: calc(100vh - 190px); overflow: auto; }
+#event-list a { display: grid; grid-template-columns: 25px 1fr auto; gap: 3px; align-items: center; padding: 10px 7px; border-radius: 7px; color: var(--ink); font: 13px var(--mono); }
+#event-list a:hover { background: var(--surface-2); text-decoration: none; }
+#event-list a[aria-current] { color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+#event-list span { font-size: 11px; color: var(--muted); }
+#event-list em { font: 12px var(--sans); color: var(--ink-2); }
+#event-list .copy { color: var(--emerald); }
+.lesson-head { margin-bottom: 16px; }
+.lesson-head .links { margin: 0; }
+.flow-line {
+  display: grid; grid-template-columns: minmax(0,1fr) 18px minmax(0,1.55fr) 18px minmax(0,1fr);
+  align-items: center; gap: 10px; text-align: center; background: var(--surface-2);
+  border: 1px solid var(--border); padding: 14px; border-radius: 9px; margin-bottom: 16px;
+}
+.flow-line div { display: flex; flex-direction: column; align-items: center; gap: 4px; overflow-wrap: anywhere; font: 600 13px/1.5 var(--mono); }
+.flow-line div > * { max-width: 100%; }
+.flow-line b { font-size: 18px; color: var(--muted); }
+.flow-line small { color: var(--muted); font: 500 12px var(--sans); }
+.note { display: flex; align-items: baseline; gap: 10px; }
+.note b { background: var(--accent-soft); border-radius: 50%; color: var(--accent); font: 600 12px/22px var(--mono); flex: 0 0 22px; text-align: center; }
+.callout { padding: 9px 14px; border-left: 3px solid var(--emerald); background: var(--emerald-soft); }
+#jump-code { color: var(--accent); overflow-wrap: anywhere; }
+#jump-code:hover { text-decoration: underline; }
+#python { padding-top: 13px; border-top: 1px solid var(--border); scroll-margin-top: 14px; }
+#python p { font-size: 13px; }
+.src-lines { padding: 12px 0; position: relative; }
+.src-lines code { display: block; width: max-content; min-width: 100%; color: #a7b5cb; }
+.src-lines span { display: block; padding-right: 18px; min-height: 1.68em; }
+.src-lines i { display: inline-block; width: 56px; margin-right: 14px; text-align: right; color: #93a6bd; font-style: normal; user-select: none; }
+.src-lines .ran { color: #f2fff8; background: rgba(16,185,129,.14); box-shadow: inset 3px 0 #34d399; }
+.src-lines .ran i { color: #6ee7b7; }
+.query { margin-top: 16px; }
+.query h2 { overflow-wrap: anywhere; }
+.fields { margin: 12px 0; gap: 6px; }
+.fields code { background: var(--surface-hover); border-radius: 6px; color: var(--ink-2); font-size: 12px; padding: 4px 7px; }
+.fields b { color: var(--accent); }
+.query p, .graph-hint, #object p { font-size: 13px; color: var(--muted); }
+
+.graph-tools { margin: 12px 0 8px; }
+.toggles, .tabs { background: var(--surface); border: 1px solid var(--border); padding: 4px; border-radius: 10px; }
+.plot-layout { display: grid; grid-template-columns: minmax(0,1fr) clamp(310px, 26vw, 410px); gap: 14px; }
+#scroll, #object { height: max(460px, calc(100vh - 292px)); overflow: auto; }
+#scroll { padding: 0; }
+#plot { margin: 0 auto; background: var(--surface); }
+#plot svg { display: block; }
+#plot text { fill: var(--muted); font: 12px var(--sans); }
+#plot .plot-title { fill: var(--ink); font-weight: 700; font-size: 15px; }
+#plot .grid { stroke: var(--border); }
+.wire { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.wire.def { stroke-dasharray: 5 4; stroke: var(--amber); }
+.wire.hot { stroke: var(--accent); stroke-width: 1.9; }
+#plot .card { text-anchor: middle; text-decoration: none; }
+#plot .card text { fill: var(--ink-2); font-size: 11.5px; }
+#plot text.owner { font: 12px var(--mono); fill: var(--muted); }
+#plot .node-name { font: 700 13px var(--mono); fill: var(--ink); }
+.card rect { fill: var(--accent-soft); stroke: var(--accent-border); stroke-width: 1.2; }
+.card.table-ref rect { fill: var(--emerald-soft); stroke: var(--emerald-border); }
+.card.cte-ref rect { fill: var(--amber-soft); stroke: var(--amber-border); }
+.card:hover rect, .card.picked rect { stroke: var(--accent); stroke-width: 2.6; }
+#object { padding: 17px; }
+#object h2 { font-size: 17px; overflow-wrap: anywhere; }
+#object .links { margin: 7px 0; }
+#object pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: none; padding: 12px; font-size: 12px; }
+#object .descr { white-space: pre-line; line-height: 1.55; }
+.parents { border-block: 1px solid var(--border); padding: 6px 0; margin-top: 10px; }
+.parents div { display: flex; justify-content: space-between; font: 12.5px/1.9 var(--mono); }
+.more { padding: 14px 18px; }
+
+@media (max-width: 1050px) {
+  .route { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .routes, .guide-step { grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .routes .links { padding-top: 0; }
+  #trace-view { grid-template-columns: 235px minmax(0,1fr); gap: 14px; }
+  .flow-line { grid-template-columns: 1fr; gap: 3px; }
+  .flow-line b { transform: rotate(90deg); }
+}
+@media (max-width: 840px) {
+  .bar nav { order: 3; width: 100%; justify-content: center; }
+  .bar { gap: 7px; }
+  .tools { gap: 8px; }
+  .bar .brand-text b { display: none; }
+  .plot-layout, #trace-view { grid-template-columns: minmax(0,1fr); }
+  #scroll { height: 56vh; }
+  #object { height: auto; max-height: 64vh; }
+  .rail { position: static; padding: 10px; }
+  .rail h2, .rail p { display: inline; font-size: 13px; }
+  .rail input { margin: 6px 0; font-size: 13px; }
+  #event-list { max-height: 76px; }
+  #event-list a { padding: 8px; }
+  main { margin-top: 14px; }
+  .route a { padding: 12px; }
+  .route b { font-size: 16px; }
+  .route, .routes { gap: 8px; }
+  .how, .query, .guide-step, .routes .panel, .cte-list { padding: 15px; }
+  .flow-line { padding: 9px; }
+  .flow-line b { font-size: 14px; }
+  nav a, .tabs button { font-size: 12px; padding: 6px 8px; }
+  .flow-line div { font-size: 12px; }
+  .query h2 { font-size: 16px; }
+}
+@media (max-width: 430px) {
+  .tools, .tools .btn-ghost { font-size: 11px; }
+  .tools .btn-ghost { padding: 5px 8px; }
+  .route span { font-size: 12px; }
+  .route a { overflow-wrap: anywhere; }
+}
